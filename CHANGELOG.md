@@ -6,6 +6,35 @@ Append-only 的歷史變更記錄，新的加在最上面（跟以前 HANDOFF.md
 
 ---
 
+## 2026-11-29 資金流向泡泡圖縮放會自己彈回去
+
+**動機**：user 回報「資金流向模組象限放大後會自己彈回去原本的大小」。追查發現 `tradingnote_gui.py`
+啟動時建了 `_flow_revision_timer`（`QTimer`，每 1000ms 跑一次 `_refresh_flow_on_revision`），只要
+`get_data_revision(HISTORY_DB_PATH)` 跟上次不同（任何背景同步寫入資料庫都會動），就呼叫
+`refresh_flow_tab()` → 背景重新分析 → `_apply_flow_dashboard` → `populate_flow_chart` 整張重畫。
+而 `populate_flow_chart`（`ui/charts/flow_chart.py`）收尾原本無條件呼叫 `chart.enableAutoRange()`；
+pyqtgraph 的 `ViewBox.setRange`（滾輪／觸控板捏合縮放最終都會呼叫到）預設會 `disableAutoRange`，
+所以使用者放大某個象限後 autoRange 其實已經關閉——但只要背景的 1 秒輪詢剛好偵測到修訂號變化，
+下一次重畫又會重新 `enableAutoRange()`，把視圖貼回完整範圍，使用者放大的象限就「自己彈回去」。
+**改法**：只動 `populate_flow_chart`。在函式最前面用 `vb.autoRangeEnabled()` 判斷使用者是否已手動
+縮放（兩軸都是 `False` 代表有），並把這次呼叫的座標語意（`mode`／`valuation_metric`／`avg_days`／
+`classification_label`／`overlapping_groups`）存成 `chart._flow_signature`，跟上次比較。語意不變
+（代表只是背景revision刷新同一張圖）且使用者已手動縮放時，重畫後改用 `vb.setRange(xRange=.., yRange=.., padding=0)`
+還原原來的視圖範圍，而不是 `enableAutoRange()`；語意改變（使用者主動切換模式／估值指標／天數／
+分類）時維持原行為，重新 `enableAutoRange()` 貼合新資料。沒有資料（`empty_hint` 分支）維持原本
+`clear_zoom_limits`，不受影響。
+**驗證**：`/opt/homebrew/bin/python3.12 -m py_compile ui/charts/flow_chart.py` 通過；寫一個
+offscreen 驗證腳本（monkeypatch `compute_industry_flow` 回傳假的 `IndustryFlow` 清單，模擬
+`vb.scaleBy` 放大後，用相同參數再呼叫 `populate_flow_chart` 一次確認 `viewRange()` 不變，
+再換 `avg_days` 呼叫一次確認 autoRange 重新打開、範圍回到貼合全部資料），結果符合預期（腳本為
+一次性驗證，未留在 repo）；`test_chart_style.py`／`test_stock_charts.py`／`test_tradingnote_flow.py`
+（`unittest`，`QT_QPA_PLATFORM=offscreen`）全過。
+**未做**：實機用滑鼠滾輪／觸控板捏合在真正的資金流向頁面操作驗證（這台機器開發環境沒有
+GUI 互動權限，只能跑 offscreen）；沒有檢查其他也呼叫 `enableAutoRange()`／背景 timer 重畫組合的
+圖（`ui/pages/institutional_flow_page.py` 等）是否有同類隱患，只修了 user 回報的這一張圖。
+
+---
+
 ## 2026-10-21 啟動／切頁卡頓：耗時 DB 查詢移出 GUI thread
 
 **動機**：user 回報啟動與切頁不順；原則是 GUI thread 不做耗時工作。用 offscreen 載入真實資料庫副本、5ms QTimer 量 GUI thread 最大停頓＋cProfile，找到最大兩個同步瓶頸。

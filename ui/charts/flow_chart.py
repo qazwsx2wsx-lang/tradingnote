@@ -191,8 +191,20 @@ def populate_flow_chart(
     最新一筆數值（成交金額加權平均，只需要今天/最近一次的估值快照，不用等歷史
     百分位）、Y＝資金流入強度（短期窗口 ÷ 所選流向區間），找的是左上角——
     估值比其他產業便宜、流入強度高（錢已經在進）的產業，見 compute_valuation_flow。"""
-    chart.clear()
+    # 背景每秒偵測到資料修訂號變化就會呼叫這裡重畫（見 flow_tab._refresh_flow_on_revision），
+    # 跟使用者主動切換模式／分類／區間是同一個函式。放大縮小一律會讓 pyqtgraph 關閉
+    # autoRange（見 ViewBox.setRange 的 disableAutoRange），所以用這個旗標分辨「使用者
+    # 已手動縮放」；若圖的座標意義（模式／估值指標／天數／分類）沒變，重畫後要還原
+    # 使用者縮放的範圍，否則每次背景重畫都會把放大的象限彈回完整視圖。
     vb = chart.getPlotItem().getViewBox()
+    signature = (mode, valuation_metric, avg_days, classification_label, overlapping_groups)
+    keep_zoom = (
+        getattr(chart, "_flow_signature", None) == signature
+        and not any(vb.autoRangeEnabled())
+    )
+    saved_range = vb.viewRange() if keep_zoom else None
+    chart._flow_signature = signature
+    chart.clear()
 
     if mode == "valuation":
         valuation_short_days = min(5, max(1, avg_days))
@@ -459,7 +471,10 @@ def populate_flow_chart(
         yMax=view_bounds[3],
     )
 
-    chart.enableAutoRange()
+    if saved_range is not None:
+        vb.setRange(xRange=saved_range[0], yRange=saved_range[1], padding=0)
+    else:
+        chart.enableAutoRange()
 
     def _picks(key):
         return [

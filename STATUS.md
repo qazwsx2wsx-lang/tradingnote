@@ -1,6 +1,20 @@
 # tradingnote 現況（STATUS.md）
 
-## 必讀簡介（2026-11-11）
+## 必讀簡介（2026-11-29）
+- **Claude（2026-11-29，修資金流向泡泡圖縮放會自動彈回，未 commit）**：`ui/charts/flow_chart.py` 的
+  `populate_flow_chart` 收尾原本無條件呼叫 `chart.enableAutoRange()`；但 `tradingnote_gui.py` 的
+  `_flow_revision_timer` 每秒偵測資料修訂號變化就會整張重畫（`_refresh_flow_on_revision` →
+  `refresh_flow_tab`），導致使用者手動放大／縮小（觸控板捏合或滾輪，都會讓 pyqtgraph 關閉
+  autoRange）後，只要背景剛好偵測到修訂號變化（常態——同步任務、重新整理都會動），
+  下一次重畫就把畫面彈回完整視圖。改法：重畫前用 `vb.autoRangeEnabled()` 判斷使用者是否已手動
+  縮放，並記錄本次圖的座標語意（`mode`／`valuation_metric`／`avg_days`／`classification_label`／
+  `overlapping_groups` 組成的 signature）；語意不變且使用者已手動縮放時，重畫後用 `vb.setRange(...)`
+  還原原來的視圖範圍，否則維持原本 `enableAutoRange()`（語意改變，如切換模式／分類／天數，
+  仍會重新貼合）。驗證：offscreen 腳本（假資料＋monkeypatch `compute_industry_flow`）確認
+  同語意重畫保留縮放範圍、語意改變時正確重新 autoRange；`test_chart_style`／`test_stock_charts`／
+  `test_tradingnote_flow` 全過。**未做**：實機用觸控板捏合縮放驗證（這台機器沒有 GUI 互動權限）。
+
+## 前一輪（2026-11-11）
 - **Claude（2026-11-11，選股改成只篩「5 日線上彎＋量比>1」，未 commit）**：`tradingnote_screener.py` 新增 `ma5_up` 指標與規則，大戶增加、MFI 兩條規則註解停用（指標仍顯示在名單），
   名單排序改依量比由大到小。副本實測 2026-11-11：母體 1983 檔、5MA 上彎 644、量比>1 442、入選 214。`test_tradingnote_screener` 已更新並全過。
   **未做**：實機看 GUI、真實資料庫重篩（GUI 發現可篩日或按「重篩」即會用新條件）；`docs/SCREENER.md` 尚未更新。
