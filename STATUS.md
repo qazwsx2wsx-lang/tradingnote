@@ -1,6 +1,11 @@
 # tradingnote 現況（STATUS.md）
 
-## 必讀簡介（2026-10-21）
+## 必讀簡介（2026-11-11）
+- **Claude（2026-11-11，選股改成只篩「5 日線上彎＋量比>1」，未 commit）**：`tradingnote_screener.py` 新增 `ma5_up` 指標與規則，大戶增加、MFI 兩條規則註解停用（指標仍顯示在名單），
+  名單排序改依量比由大到小。副本實測 2026-11-11：母體 1983 檔、5MA 上彎 644、量比>1 442、入選 214。`test_tradingnote_screener` 已更新並全過。
+  **未做**：實機看 GUI、真實資料庫重篩（GUI 發現可篩日或按「重篩」即會用新條件）；`docs/SCREENER.md` 尚未更新。
+
+## 前一輪（2026-10-21）
 - **Claude（2026-10-21，啟動／切頁卡頓，未 commit）**：量測後把 GUI thread 上最慢的同步 DB 查詢搬走：每日選股的日期掃描／重篩／讀結果改背景（`_start_screener_task`）、
   `screen_dates`／`get_available_dates` 依資料修訂號快取、設定頁資料庫狀態改背景。副本實測啟動建構阻塞 6.3s→1.1s、GUI 最大停頓約 3.5s→0.15~0.27s。
   **還沒做**：`_connect` 每次跑 DDL、前 50／族群清單的大戶與法人查詢仍在 GUI thread、`get_industry_map` 過期時 positions_tab 會在 GUI thread 連網（細節與依據見 CHANGELOG 2026-10-21）。

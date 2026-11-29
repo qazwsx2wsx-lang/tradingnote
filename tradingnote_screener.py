@@ -40,6 +40,7 @@ MARGIN_DOWN_DAYS = 3          # 融資餘額連續減少幾個交易日（目前
 VOLUME_RATIO_DAYS = 5         # 量比的均量天數（前 N 日，不含今日）
 VOLUME_RATIO_MIN = 1.0        # 量比要大於這個值
 MFI_PERIOD = 14
+MA5_DAYS = 5                  # 均線天數；今日 MA 高於昨日 MA 即為上彎
 MFI_MAX = 80.0                # MFI 要小於這個值
 MIN_PRICE_ROWS = 500          # 一個市場當天至少有幾檔報價才算「完整的一天」
 PRICE_SLACK_DAYS = 5          # 多抓幾個交易日，容許個股有幾天沒報價或收盤價空白
@@ -60,9 +61,13 @@ def _num(value):
 
 
 RULES = (
-    Rule("big_holder", f"{BIG_HOLDER_WEEKS_BACK} 週內大戶增加",
-         f"集保 400 張以上持股占比，最新一週比 {BIG_HOLDER_WEEKS_BACK} 週前增加",
-         lambda m: _num(m["big_delta"]) and m["big_delta"] > BIG_HOLDER_MIN_DELTA_PP),
+    Rule("ma5_up", "5 日線上彎",
+         "今日 5 日均線（收盤價）高於昨日 5 日均線",
+         lambda m: _num(m["ma5_up"]) and m["ma5_up"]),
+    # 2026-11-11 停用：大戶增加（只顯示指標，不參與篩選）。要啟用就取消註解：
+    # Rule("big_holder", f"{BIG_HOLDER_WEEKS_BACK} 週內大戶增加",
+    #      f"集保 400 張以上持股占比，最新一週比 {BIG_HOLDER_WEEKS_BACK} 週前增加",
+    #      lambda m: _num(m["big_delta"]) and m["big_delta"] > BIG_HOLDER_MIN_DELTA_PP),
     # 2026-10-14 停用：融資連續減少（只顯示指標，不參與篩選）。要啟用就取消註解：
     # Rule("margin_down", "融資連續減少",
     #      f"融資餘額連續 {MARGIN_DOWN_DAYS} 個交易日比前一日少",
@@ -70,9 +75,10 @@ RULES = (
     Rule("volume_ratio", f"增量比 > {VOLUME_RATIO_MIN:g}",
          f"今日成交量 ÷ 前 {VOLUME_RATIO_DAYS} 日均量 > {VOLUME_RATIO_MIN:g}",
          lambda m: _num(m["volume_ratio"]) and m["volume_ratio"] > VOLUME_RATIO_MIN),
-    Rule("mfi", f"MFI < {MFI_MAX:g}",
-         f"{MFI_PERIOD} 日 MFI（收盤價近似）低於 {MFI_MAX:g}，不在超買區",
-         lambda m: _num(m["mfi"]) and m["mfi"] < MFI_MAX),
+    # 2026-11-11 停用：MFI（只顯示指標，不參與篩選）。要啟用就取消註解：
+    # Rule("mfi", f"MFI < {MFI_MAX:g}",
+    #      f"{MFI_PERIOD} 日 MFI（收盤價近似）低於 {MFI_MAX:g}，不在超買區",
+    #      lambda m: _num(m["mfi"]) and m["mfi"] < MFI_MAX),
 )
 
 
@@ -202,7 +208,7 @@ def compute_metrics(db_path, as_of, directory=None, warnings=None):
     # max_age_days 設很大：篩選只讀現有產業對照表，不觸發網路重抓（對照表由其他流程更新）
     directory = directory if directory is not None else history.get_industry_directory(
         db_path, max_age_days=10 ** 6)
-    need_days = max(MFI_PERIOD + 1, VOLUME_RATIO_DAYS + 1)
+    need_days = max(MFI_PERIOD + 1, VOLUME_RATIO_DAYS + 1, MA5_DAYS + 1)
     warnings = [] if warnings is None else warnings
     mfi_missing = 0
     conn = history._connect(db_path)
@@ -267,6 +273,9 @@ def compute_metrics(db_path, as_of, directory=None, warnings=None):
                 closes.append(closes[-1])
                 values.append(0.0)
         mfi = calculate_mfi(closes, values)
+        ma5_up = None
+        if len(closes) >= MA5_DAYS + 1:
+            ma5_up = sum(closes[-MA5_DAYS:]) > sum(closes[-MA5_DAYS - 1:-1])
         if mfi is None:
             mfi_missing += 1
         volumes = [r[3] for r in rows]
@@ -297,7 +306,7 @@ def compute_metrics(db_path, as_of, directory=None, warnings=None):
             "big_delta": big_delta, "big_latest": big_latest, "big_trail": big_trail,
             "margin_down_days": margin_down, "margin_change_pct": margin_change,
             "volume_ratio": volume_ratio,
-            "mfi": mfi,
+            "mfi": mfi, "ma5_up": ma5_up,
         }
     if mfi_missing:
         warnings.append(f"{mfi_missing} 檔因有效報價不足 {MFI_PERIOD + 1} 筆（多半是新上市）無法計算 MFI")
@@ -314,7 +323,7 @@ def apply_rules(metrics, rules=RULES):
             counts[rule.key] += ok
         if all(results):
             matched.append(m)
-    matched.sort(key=lambda m: (-(m["big_delta"] or 0), m["ticker"]))
+    matched.sort(key=lambda m: (-(m["volume_ratio"] or 0), m["ticker"]))
     return matched, counts
 
 

@@ -39,12 +39,12 @@ class RuleTests(unittest.TestCase):
 
     def test_rules_require_all_and_none_fails(self):
         good = {"big_delta": 0.5, "margin_down_days": 3, "volume_ratio": 1.2, "mfi": 60.0,
-                "ticker": "1111"}
-        bad_mfi = dict(good, mfi=85.0, ticker="2222")
-        missing = dict(good, big_delta=None, ticker="3333")
-        matched, counts = screener.apply_rules({m["ticker"]: m for m in (good, bad_mfi, missing)})
+                "ma5_up": True, "ticker": "1111"}
+        down = dict(good, ma5_up=False, ticker="2222")
+        missing = dict(good, ma5_up=None, ticker="3333")
+        matched, counts = screener.apply_rules({m["ticker"]: m for m in (good, down, missing)})
         self.assertEqual([m["ticker"] for m in matched], ["1111"])
-        self.assertEqual(counts, {"big_holder": 2, "volume_ratio": 3, "mfi": 2})
+        self.assertEqual(counts, {"ma5_up": 1, "volume_ratio": 3})
 
 
 class PipelineTests(unittest.TestCase):
@@ -59,7 +59,7 @@ class PipelineTests(unittest.TestCase):
                     for k in range(screener.MIN_PRICE_ROWS):
                         prices.append((day, f"{base + k}", market, "x", 10.0 + i * 0.1, 0.0, 1000, 1e4))
                 # 目標股 2330：價格先跌再漲，今日放量
-                prices.append((day, "2330", "TWSE", "台積電", 100.0 - (i % 2), 0.0,
+                prices.append((day, "2330", "TWSE", "台積電", 100.0 + i * 0.5, 0.0,
                                5000 if i == len(days) - 1 else 1000, 1e6))
             history.upsert_daily_prices(db, prices)
             conn = chips._connect(db)
@@ -99,7 +99,7 @@ class PipelineTests(unittest.TestCase):
                 for market, base in (("TWSE", 1000), ("TPEX", 5000)):
                     for k in range(screener.MIN_PRICE_ROWS):
                         prices.append((day, f"{base + k}", market, "x", 10.0 + i * 0.1, 0.0, 1000, 1e4))
-                prices.append((day, "2330", "TWSE", "台積電", 100.0 - (i % 2), 0.0,
+                prices.append((day, "2330", "TWSE", "台積電", 100.0 + i * 0.5, 0.0,
                                5000 if i == len(days) - 1 else 1000, 1e6))
             history.upsert_daily_prices(db, prices)
             # 刻意不寫入任何 daily_margin 資料。
