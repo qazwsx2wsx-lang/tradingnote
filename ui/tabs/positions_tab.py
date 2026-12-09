@@ -8,22 +8,21 @@
 positions.json／Position 跟新版 trades 合併後最大的語意差異，詳見
 tradingnote_tradejournal.update_position_plan 的說明。"""
 
-from datetime import date
-
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from tradingnote_core import compute_pnl, find_position, lookup_price
 from tradingnote_finmind import fetch_position_detail, load_position_detail_cache, save_position_detail_cache
 from tradingnote_history import get_industry_map
 from tradingnote_http import PriceFetchError
-from tradingnote_journal import save_portfolio_snapshot
 from tradingnote_tradejournal import (
     attach_tag,
     cancel_empty_position,
     close_trade,
+    compute_performance_stats,
     create_tag,
     detach_tag,
     get_trade,
+    list_executions_for_symbol,
     list_strategies,
     list_tags,
     list_trades,
@@ -44,6 +43,7 @@ from ui.dialogs.positions import (
     PriceLookupDialog,
 )
 from ui.format import _format_fetched_at, gain_loss_color
+from ui.theme import COLOR_MUTED
 from ui.widgets import _clear_layout, _set_standard_icon, accent_button
 from ui.workers import run_task_in_thread
 
@@ -130,6 +130,11 @@ class PositionsTabMixin:
         self.position_history_checkbox.stateChanged.connect(lambda _state: self.refresh_table())
         toolbar.addWidget(self.position_history_checkbox)
         layout.addLayout(toolbar)
+
+        self.performance_stats_label = QtWidgets.QLabel()
+        self.performance_stats_label.setTextFormat(QtCore.Qt.RichText)
+        self.performance_stats_label.setWordWrap(True)
+        layout.addWidget(self.performance_stats_label)
 
         keys = [key for key, _, _ in COLUMNS]
         labels = [label for _, label, _ in COLUMNS]
@@ -274,6 +279,14 @@ class PositionsTabMixin:
             trades.extend(list_trades(app_paths.HISTORY_DB_PATH, status=status))
         trades.sort(key=lambda t: t.opened_at, reverse=True)
 
+        # 整體績效統計不受「顯示歷史」勾選框影響——不管目前表格只顯示 OPEN
+        # 還是連 CLOSED／CANCELLED 都顯示，績效摘要永遠看全部已平倉交易。
+        closed_trades = (
+            trades if self.position_history_checkbox.isChecked()
+            else list_trades(app_paths.HISTORY_DB_PATH, status="CLOSED")
+        )
+        self._render_performance_stats(compute_performance_stats(closed_trades))
+
         strategy_names = {s.strategy_id: s.name for s in list_strategies(app_paths.HISTORY_DB_PATH)}
         self._position_trades = {str(t.trade_id): t for t in trades}
         self.positions = [trade_as_position(t, self.snapshot) for t in trades]
@@ -345,18 +358,40 @@ class PositionsTabMixin:
                     item.setForeground(QtGui.QColor(colors[key]))
                 self.table.setItem(row_index, col, item)
 
-        # 每日持股快照一律只收 OPEN 的部位，歷史勾選框不影響交易週誌的每日快照。
-        open_positions_for_snapshot = [
-            trade_as_position(t, self.snapshot) for t in trades if t.status == "OPEN"
-        ]
-        save_portfolio_snapshot(
-            app_paths.HISTORY_DB_PATH, date.today().isoformat(), open_positions_for_snapshot
-        )
-        if hasattr(self, "journal_cards"):
-            self._save_journal_if_dirty()
-            self._refresh_journal_week()
         self._total_pnl = total_pnl if has_pnl else None
         self._update_status_bar()
+
+    def _render_performance_stats(self, stats):
+        """畫整體績效摘要（勝率／賺賠比／淨利集中度），見
+        tradingnote_tradejournal.compute_performance_stats。"""
+        if stats.num_closed == 0:
+            self.performance_stats_label.setText(
+                f"<span style='color:{COLOR_MUTED}'>尚無已平倉交易，還沒有整體績效可以統計。</span>"
+            )
+            return
+
+        win_rate = f"{stats.win_rate_pct:.1f}%" if stats.win_rate_pct is not None else "N/A"
+        profit_factor = (
+            "∞（無虧損交易）" if stats.profit_factor is None else f"{stats.profit_factor:.2f}"
+        )
+        pnl_color = gain_loss_color(stats.total_net_pnl)
+        summary = (
+            f"<b>整體績效</b>（{stats.num_closed} 筆已平倉）　"
+            f"淨利：<span style='color:{pnl_color}'>{stats.total_net_pnl:+,.0f}</span>　"
+            f"勝率：{win_rate}（{stats.num_wins} 勝 {stats.num_losses} 敗）　"
+            f"賺賠比：{profit_factor}"
+        )
+        lines = [summary]
+        if stats.top_contributors_share_pct is not None and stats.top_contributors:
+            contributors = "、".join(
+                f"{symbol}（{pnl:+,.0f}）" for _trade_id, symbol, pnl in stats.top_contributors
+            )
+            lines.append(
+                f"<span style='color:{COLOR_MUTED}'>淨利集中度：前 {len(stats.top_contributors)} 筆"
+                f"（{contributors}）佔總淨利 {stats.top_contributors_share_pct:.1f}%"
+                "——數字愈高代表績效愈集中在少數幾筆大波段，不是靠很多筆小賺累積的。</span>"
+            )
+        self.performance_stats_label.setText("<br>".join(lines))
 
     # ---------- 部位詳細資訊區塊：族群／概念股（本地）＋ FinMind 基本面／
     # 三大法人120日趨勢（背景查詢，見 tradingnote_finmind.py） ----------
@@ -391,7 +426,7 @@ class PositionsTabMixin:
         cached = load_position_detail_cache(app_paths.POSITION_DETAIL_CACHE_PATH, pos.ticker)
         if cached is not None:
             note = f"（上次查詢：{_format_fetched_at(cached['fetched_at'])}，背景更新中...）"
-            self._render_position_detail(header, cached, note)
+            self._render_position_detail(header, cached, note, ticker=pos.ticker)
         else:
             self.position_detail_label.setText(f"{header}\n\nFinMind 查詢中...")
             self.position_panel.clear()
@@ -417,15 +452,20 @@ class PositionsTabMixin:
     def _on_position_detail_done(self, pos, header, result):
         if not self._is_current_detail_target(pos):
             return  # 使用者查詢途中已切換到別筆部位，這份結果過期了，不套用
-        self._render_position_detail(header, result)
+        self._render_position_detail(header, result, ticker=pos.ticker)
         self.update_finmind_count_label()
 
-    def _render_position_detail(self, header, data, note=None):
+    def _render_position_detail(self, header, data, note=None, *, ticker=None):
         """畫「部位詳細資訊」文字摘要（`_render_detail_summary`，跟「個股」頁
         StockDetailDialog 的「顯示完整籌碼面資訊」按鈕共用同一份）＋更新
-        `self.position_panel` 的資料——分頁圖表延遲建立，見 DetailChartPanel。"""
+        `self.position_panel` 的資料——分頁圖表延遲建立，見 DetailChartPanel。
+        ticker 非 None 時順便查這個代號自己的買賣成交，疊加到「歷史股價」
+        分頁（見 DetailChartPanel.set_data）。"""
         _render_detail_summary(self.position_detail_label, header, data, note)
-        self.position_panel.set_data(data)
+        executions = (
+            list_executions_for_symbol(app_paths.HISTORY_DB_PATH, ticker) if ticker else ()
+        )
+        self.position_panel.set_data(data, executions=executions)
 
     def _on_position_detail_error(self, pos, header, message, cached=None):
         if not self._is_current_detail_target(pos):
@@ -439,7 +479,7 @@ class PositionsTabMixin:
                 f"（背景更新失敗：{message}；顯示上次查詢結果 "
                 f"{_format_fetched_at(cached['fetched_at'])}）"
             )
-            self._render_position_detail(header, cached, note)
+            self._render_position_detail(header, cached, note, ticker=pos.ticker)
             self.update_finmind_count_label()
             return
         self.position_detail_label.setText(

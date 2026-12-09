@@ -6,7 +6,392 @@ Append-only 的歷史變更記錄，新的加在最上面（跟以前 HANDOFF.md
 
 ---
 
-## 2026-12-09 下單歷史匯入腳本
+## 2026-12-10（上午）用財報狗核對並擴充 AI機櫃／AI電源／低軌衛星
+
+**動機**：user 丟了 https://statementdog.com/market-trend 連結，說「慘考這個」（參考這個）。
+這是財報狗（statementdog）的「市場熱門族群和概念股」頁，每個題材都有自己的詳細頁面，
+依「受惠程度」（受惠最高／高／中）分環節列出個股。拿這個當外部資料源，核對並擴充上一輪
+自己手動挑的 AI機櫃／AI電源／低軌衛星名單。
+
+**改法**：用內建瀏覽器（`mcp__Claude_Browser__*`）開 market-trend 頁，用頁面上的「搜尋個股
+或題材」框分別搜尋「AI機櫃」「AI電源」「低軌衛星」，點進財報狗自己整理好的題材頁
+（`/tags/62046` AI機櫃整合、`/tags/58485` AI伺服器電源、`/tags/1452` 低軌衛星），讀
+accessibility tree 跟 page text 拿完整的台股成分股清單（免費看得到名單＋受惠分級＋第一條
+摘要理由，更完整的「受惠原因」要付費訂閱才能看，沒有去追）。對照結果：
+- **AI機櫃整合**頁其實混了三個環節：機殼/液冷等機櫃本體零組件（勤誠/川湖/雙鴻等）、
+  系統整合組裝（緯穎/廣達/鴻海/緯創——這些本來就在我們的「AI伺服器與電子代工」）、
+  機房供電基礎建設（東元/士電——本來就在我們的「電源供應與工業電子」）。只把真正屬於
+  「機櫃本體」的新名字（3324 雙鴻，液冷）加進「AI機櫃」，其餘兩類新名字（2345 智邦、
+  2376 技嘉／1519 華城）分別歸進既有的「AI伺服器與電子代工」「電源供應與工業電子」，
+  沒有為了省事全部塞進「AI機櫃」稀釋題材本身。
+- **AI伺服器電源**頁分「直接受惠」（PSU／HVDC／BBU 供應商）跟「間接受惠」（被動元件／
+  功率半導體，例如禾伸堂、信昌電、國巨、強茂、德微、台半）。只加了「直接受惠」層：
+  6781 AES-KY、3211 順達、4931 新盛力、8081 致新。「間接受惠」層刻意沒加——這些是泛用
+  被動元件／功率半導體廠，同時會受惠車用、工控、消費性電子等一堆不相干的題材，不是
+  AI電源的特有代表股，加進去只會讓題材變得不精準。
+- **低軌衛星**頁新增 5 檔：3105 穩懋（GaAs/GaN 代工）、3016 嘉晶（GaN 磊晶）、
+  2313 華通（衛星板）、2367 燿華（衛星板）、3138 耀登（相控陣天線）。財報狗原文還提到
+  台股 7965，但這個代號在我們本地 `data/history.db` 的 `industry_map` 查不到（可能是
+  太新上市、本地資料庫還沒回補），沒辦法驗證名稱正確性，所以沒加——跟之前的原則一致：
+  只加能驗證過的代號，不猜。
+
+全部 13 個新代號都先用 `industry_map` 查過確認存在才寫進 `concepts.json`。擴充後
+`manual_theme` 14 組共 79 檔不重複股票（上一輪 66 檔），覆蓋率約 4.0%（79/1985）。
+`coverage` 統計更新：`assignments` 7793→7806（+13）；`multi_tagged_stocks`
+1920→1921（+1——6781 AES-KY 在這之前只有官方產業一個標籤，是這次新加的 13 檔裡唯一
+原本不是多標籤的；逐一核對過其餘 12 檔都已經是多標籤）；`covered_stocks` 沒變（1985）。
+
+**驗證**：`json.load` 整份重新解析一次確認格式沒壞；
+`tradingnote_concepts.build_classification_catalog`／`build_ticker_concept_map` 跑過，
+確認三個題材的成員清單都對（例如 `build_ticker_concept_map` 查 6781 現在能查到屬於
+「AI電源」）；`python -m unittest discover` 跑全套 255 項測試，結果跟前幾輪一樣——只有
+`test_full_window_five_pages_and_revision_refresh` 這個已知跟本次改動無關的既有環境問題
+失敗，沒有新增任何迴歸。
+
+**未做**／**沒有**：
+- 財報狗免費看得到的只有公司名單、受惠程度分級跟第一條摘要理由，更完整的「受惠原因」
+  （每家公司 5~7 點）需要付費訂閱，沒有訂閱去看。
+- 7965 這個財報狗提到但本地資料庫查不到的代號，沒有進一步去外部查證它實際是哪家公司、
+  要不要用別的方式補進資料庫——這次選擇保守跳過，不是確認後排除。
+- 沒有打開真正的視窗，用滑鼠確認這批新股票在「個股查詢」頁的題材徽章、「資金流向」頁
+  泡泡圖顯示正確。
+- 跟之前幾輪一樣的提醒：即使這次多了財報狗這個外部參考來源，整體清單仍然是 Claude
+  判斷後手動整理的結果，不是財報狗完整清單的逐字複製（間接受惠層、系統整合層都有意識地
+  篩選過），不保證完全精確或跟得上最新變化。
+
+---
+
+## 2026-12-10（清晨）擴充人工題材清單的股票
+
+**動機**：上一輪加完 AI機櫃／AI電源／低軌衛星之後，user 問「題材覆蓋率多少？題材來源從哪裡
+來的？」——算出來 `manual_theme` 當時 14 組只蓋 32 檔不重複股票（全市場 1985 檔，約
+1.6%），來源說明是「完全手動維護，沒有官方資料來源，原本 11 個是 2026-09 某次對話整理的
+把握度較高龍頭股起點清單」。user 接著直接要求「幫我擴充這份人工題材清單的股票」。
+
+**改法**：對 11 個舊題材＋這輪剛新增的 AI機櫃／低軌衛星（AI電源跳過，見下方說明）各補了幾檔
+市場上同題材下的知名公司，原則是維持原本「把握度較高的代表股」調性，不為了衝數量硬塞不確定
+的名字。新增的 34 檔：
+- 晶圓代工與IC設計（+7）：2303 聯電、3034 聯詠、5347 世界、3443 創意、8299 群聯、
+  6415 矽力*-KY、3661 世芯-KY
+- AI伺服器與電子代工（+3）：2356 英業達、4938 和碩、3017 奇鋐
+- 電源供應與工業電子（+3）：1503 士電、1504 東元、2385 群光
+- 封裝測試（+2）：6239 力成、2449 京元電子
+- 光學元件（+2）：2393 億光、3406 玉晶光
+- 航運（+2）：2615 萬海、2610 華航
+- 金融保險（+4）：2886 兆豐金、2884 玉山金、2892 第一金、2887 台新新光金
+- 電信（+2）：3045 台灣大、4904 遠傳
+- 塑化（+2）：1326 台化、6505 台塑化
+- 鋼鐵（+2）：2015 豐興、2023 燁輝
+- 民生消費（+2）：2912 統一超、1227 佳格
+- AI機櫃（+1）：3013 晟銘電
+- 低軌衛星（+2）：4906 正文、5388 中磊
+- AI電源：沒加——想到的候選名字（例如電網/儲能相關）跟「AI 伺服器電源」的題材核心不夠貼合，
+  寧可維持 4 檔精準也不要硬湊數量稀釋題材本身。
+
+全部 34 檔先用 `data/history.db` 的 `industry_map` 查過代號／名稱／市場才寫進
+`concepts.json`，不是憑記憶硬寫。過程中順便確認：2887 現在要用合併後的正式名稱
+「台新新光金」（不是舊的「台新金」，反映台新跟新光金 2025 年的合併），6415 矽力*-KY
+的名稱裡本來就帶星號（照 DB 原樣，不是打錯）。擴充後 `manual_theme` 變成 14 組、總共
+66 檔不重複股票（原本 32 檔），覆蓋率從 1.6% 提高到約 3.3%（66/1985）——仍然是精選代表股
+清單，離「覆蓋全市場」還很遠，這本來就不是這份清單的目標。`coverage` 統計更新：
+`assignments` 7759→7793（+34，剛好對上新增股票數）；`covered_stocks`／
+`multi_tagged_stocks` 都沒變，因為這 34 檔原本就已經有官方產業＋至少一個官方價值鏈標籤
+（逐一核對過，全部至少 3 個標籤起跳），這次只是多加一個人工題材標籤，不是新覆蓋到的股票。
+
+**驗證**：`json.load` 把整份 `concepts.json` 重新解析一次確認格式沒壞；用
+`tradingnote_concepts.build_classification_catalog`／`build_ticker_concept_map` 實際跑過，
+確認新加的股票能正確查到對應題材（例如 8299 群聯現在查得到屬於「晶圓代工與IC設計」）；
+`python -m unittest discover` 跑全套 255 項測試，結果跟前幾輪完全一樣——只有
+`test_full_window_five_pages_and_revision_refresh` 這個已知跟本次改動無關的既有環境問題
+失敗，沒有新增任何迴歸。
+
+**未做**／**沒有**：
+- 跟上一輪一樣的提醒：**這份擴充清單是 Claude 根據一般市場認知手動挑的，不是官方資料，
+  不保證完全精確或跟得上最新產業變化**，user 之後想增減股票直接編輯 `concepts.json`
+  即可（`refresh_concepts.py --write` 不會覆蓋 manual_theme）。
+- 沒有打開真正的視窗，用滑鼠確認這些新股票在「個股查詢」頁的題材徽章、以及「資金流向」頁
+  泡泡圖切到這些題材分組時，畫面上顯示得正不正確。
+- 原本舊題材（例如「電源供應與工業電子」「封裝測試」）的 `description` 欄位沒有跟著改，
+  只加了 `stock_ids`——如果擴充後的股票組合跟原本的一句話描述不夠貼合，之後可能需要
+  一併調整文字，這次沒有處理。
+
+---
+
+## 2026-12-10（凌晨）新增 AI機櫃／AI電源／低軌衛星三個人工題材＋個股查詢題材徽章
+
+**動機**：user 覺得「整個app目前有點雜亂」，但明確要求保留泡泡圖功能跟歷史數據，具體要求
+是「思考如何新增各類題材例如ai機櫃 ai電源 低軌衛星等，並且可以在個股查詢以及資金流向中
+看到」。先探索了現有基礎設施（在動手改程式碼之前）：`concepts.json` 本來就有三層分類
+（`manual_theme` 人工題材／`official_industry` 官方產業／`official_value_chain` 官方價值
+鏈），`tradingnote_concepts.py` 已經有 `build_classification_catalog`／
+`build_ticker_concept_map` 兩個現成函式，「資金流向」頁（`ui/tabs/flow_tab.py`）的
+「分類方式」下拉選單本來就會列出所有有資料的 `manual_theme` 分組。結論：資金流向這邊
+**完全不用改程式碼**，加新題材只要編輯 `concepts.json`。真正缺的是「個股查詢」頁完全沒有
+顯示任何概念股/題材資訊的入口。
+
+**改法**：
+1. `concepts.json`：在既有 11 個 `manual_theme` 條目後面手動新增 3 個：
+   - **AI機櫃**（AI伺服器機殼、滑軌等機構件）：2059 川湖、8210 勤誠、6117 迎廣、2354 鴻準
+   - **AI電源**（AI伺服器與資料中心用電源供應、連接器）：2308 台達電、2301 光寶科、
+     3665 貿聯-KY、3015 全漢
+   - **低軌衛星**（地面設備、射頻元件與衛星通訊）：2314 台揚、6285 啟碁、3491 昇達科、
+     2412 中華電
+   12 檔全部拿正式 `data/history.db` 的 `industry_map` 查過確認代號／名稱都存在且正確
+   （例如 3491 查出來是 TPEX 的昇達科，不是隨便猜的代號）。順手更新最上方 `coverage`
+   統計（`concepts` 531→534、`manual_concepts` 11→14、`assignments` 7747→7759；
+   `covered_stocks`／`multi_tagged_stocks` 沒變，因為這 12 檔原本就已經有官方產業／
+   價值鏈標籤，不是新覆蓋到的股票，這次只是多加一個人工題材標籤）。過程中第一次 Edit
+   不小心把「產業｜水泥工業」那行的全寬直線字元｜打壞成亂碼＋半寬 `|`，馬上用其他正常行
+   的同一個字元核對修正，修完後重新 `json.load` 整份檔案確認能正確解析。
+2. `tradingnote_gui.py`：`__init__` 多建一份 `self._ticker_theme_map`——跟既有的
+   `self._ticker_concept_map`（`部位紀錄`頁在用，混進官方產業／價值鏈，一檔股票可能有
+   幾十個標籤）不同，這份只保留 `classification_type == "manual_theme"` 的部分，因為「個股
+   查詢」要顯示的是「AI機櫃」這種精選題材，不是把價值鏈樹狀分類全部列出來（那樣只會更亂，
+   違背 user 這次的出發點）。
+3. `ui/badges.py`：新增 `_render_theme_badges(layout, theme_names)`——跟既有的
+   `_populate_badge_row` 刻意不同：沒有題材時整列完全清空、不佔版面、不顯示任何提示
+   文字。因為全市場約 1700 檔裡絕大多數股票根本沒有人工題材標籤，若跟趨勢徽章一樣每次
+   都顯示「暫無題材」的 muted 提示，等於讓 95% 以上的股票多一行沒意義的噪音文字，跟
+   user 這次「整個app有點雜亂」的出發點背道而馳。
+4. `ui/tabs/stocks_tab.py`：`_build_stocks_tab` 新增 `stock_preview_theme_row`（放在
+   `stock_preview_price` 跟 `stock_preview_trend_row` 之間），`_on_stock_selected`
+   選到股票時呼叫 `_render_theme_badges`、沒選取時清空；`import` 從
+   `ui.badges` 多拿 `_render_theme_badges`。
+5. `ui/dialogs/stock_detail.py`：`StockDetailDialog.__init__` 的 hero 區塊（`identity_
+   layout`，原本只有股票名稱＋代號＋市場別三行）新增一行題材徽章，透過
+   `getattr(parent, "_ticker_theme_map", {})` 拿資料（跟既有的
+   `getattr(parent, "snapshot", {})` 同一個寬鬆取值模式，避免测試用的假 parent 沒設這個
+   屬性時整個對話框建構失敗）。
+6. 徽章顏色：兩處都用 `tone="special"`（`SignalBadge` 既有的紫色 tone，`TONE_COLORS`
+   既有定義，沒有新增顏色），跟已經在用的紅/綠（漲跌）、灰（中性）徽章區分開，一眼就能
+   分辨「這是題材標籤，不是漲跌訊號」。
+
+**驗證**：`py_compile` 過 `tradingnote_gui.py`／`ui/tabs/stocks_tab.py`／
+`ui/dialogs/stock_detail.py`／`ui/badges.py`。offscreen Qt（`QT_QPA_PLATFORM=offscreen`）
+分層測試：① `_render_theme_badges` 直接測 4 種輸入（兩個題材／`None`／空清單／單一題材），
+layout item 數量分別是 3／0／0／2，跟预期的「n 個 badge + (有東西才加) 1 個 stretch」一致
+（過程中抓到並修掉一個寫錯的 bug：原本函式最後多寫了一行跟 `if theme_names:` 區塊外、
+永遠執行的 `layout.addStretch(1)`，導致空清單/None 情況下 layout 還是多出 1 個 item——
+這個 bug 在單獨測函式時才抓到，光看 py_compile 看不出來）；② 用繼承 `StocksTabMixin` 的
+假視窗（`stocks_tab`／`snapshot`／`_ticker_theme_map` 等必要屬性手動補、`get_call_count`
+mock 掉）實際跑 `_build_stocks_tab()`＋`_on_stock_selected()`，驗證選到有題材的股票
+（2059）、沒題材的股票（2330）、沒有任何選取（`None`）三種情況，`stock_preview_theme_row`
+的 item 數量分別是 2／0／0；③ 用假 `parent`（帶／不帶 `_ticker_theme_map`）實際建構
+`StockDetailDialog`（mock 掉 FinMind／本地技術指標／執行明細查詢跟背景執行緒，避免真的打
+網路或讀真實 DB），兩種情況都沒有例外。`python -m unittest discover` 跑全套 255 項測試，
+結果跟上一輪刪除交易週誌後完全一樣：只有 `test_full_window_five_pages_and_revision_
+refresh` 這個已知跟本次改動無關的既有環境問題失敗，沒有新增任何迴歸。
+
+**未做**／**沒有**：
+- **`concepts.json` 新增的 12 檔股票歸類是 Claude 根據一般市場題材認知手動挑的起始清單，
+  不保證完全精確或跟得上最新產業變化**——AI機櫃／AI電源／低軌衛星都是快速演進的新興題材，
+  這份清單已經跟 user 說明是起點不是定論，之後要增減股票直接編輯 `concepts.json`
+  即可（`refresh_concepts.py --write` 重建官方分類時會保留所有 `manual_theme` 條目，
+  不會被覆寫掉，見 `_load_manual_concepts`）。
+- 沒有打開真正的視窗，用滑鼠點開「個股查詢」頁跟雙擊開 `StockDetailDialog`，親眼確認
+  紫色題材徽章的顏色、排版、跟既有趨勢徽章放在一起好不好看——這次驗證完全停留在
+  offscreen 自動化測試層級。
+- 沒有實機或額外測試驗證「資金流向」頁的「分類方式」下拉選單選到「人工題材」之後，切到
+  AI機櫃／AI電源／低軌衛星這三個新分組時泡泡圖／清單畫出來的樣子——邏輯上跟原本 11 個
+  `manual_theme` 走同一條既有、已經在生產環境用的程式路徑（`_apply_flow_dashboard`／
+  `CLASSIFICATION_LABELS`），沒有理由出錯，但沒有針對這三個新題材額外跑過這條路徑確認。
+- user 說「整個app目前有點雜亂」，這次只處理了題材／泡泡圖這一個具體要求，沒有做更大範圍
+  的 UI 整理、分頁精簡或重新設計——那是獨立的、範圍更大的題目，沒有被要求也沒有動手。
+
+---
+
+## 2026-12-09（更深夜）刪除「交易週誌」功能
+
+**動機**：user 直接要求「刪除周誌功能」，沒有附加原因，照字面整個拿掉這個分頁跟它背後的程式碼。
+
+**改法**：
+1. `git rm` 刪除 4 個檔案：`ui/tabs/journal_tab.py`（UI）、`tradingnote_journal.py`（資料層，
+   自己的 4 張表 `journal_meta`／`journal_entries`／`portfolio_snapshots`／
+   `portfolio_snapshot_positions`，各自獨立的 `_connect()`）、`test_tradingnote_journal.py`、
+   `test_tradingnote_journal_gui.py`。刪之前先 `grep` 過整個 repo 確認這 4 張表、
+   `JournalTabMixin`、`initialize_journal`、`save_portfolio_snapshot` 等符號只有
+   `journal_tab.py`／`tradingnote_journal.py` 自己在用，沒有其他模組依賴，刪除是安全的。
+2. `tradingnote_gui.py`：拿掉 `from tradingnote_journal import initialize_journal`、
+   `from ui.tabs.journal_tab import JournalTabMixin`、`JournalTabMixin` 繼承、
+   `initialize_journal(...)` 呼叫、`self.journal_tab = QtWidgets.QWidget()`、`_page_specs`
+   裡「交易週誌」那個 tuple、`_build_journal_tab()` 呼叫、`_apply_responsive_density()` 裡
+   整段 `if hasattr(self, "journal_layout"): ...` 緊湊版面調整區塊、已經失效的
+   `elif hasattr(self, "tabs"): # 測試用的精簡 journal harness...` 分支（唯一會設
+   `self.tabs` 屬性的測試 harness 定義在 `test_tradingnote_journal_gui.py`，已跟著一起刪掉，
+   這個分支從此永遠不會被觸發）、`closeEvent()` 裡存週誌 dirty-flag 的 try/except 區塊（連帶
+   把 docstring 的「保存使用者正在編輯的週誌內容與」拿掉）。
+3. `ui/tabs/positions_tab.py`：拿掉 `from tradingnote_journal import save_portfolio_snapshot`，
+   以及 `refresh_table()` 裡「每日持股快照」那段呼叫 `save_portfolio_snapshot()` 加上
+   `if hasattr(self, "journal_cards"): self._save_journal_if_dirty(); self._refresh_journal_week()`
+   的區塊；連帶變成無用的 `from datetime import date`（整個檔案唯一用到 `date` 的地方就是被刪
+   的那段 `date.today().isoformat()`）一起拿掉。
+4. `ui/theme.py`：`COLOR_SELECTED_BG`/`COLOR_SELECTED_TEXT`/`COLOR_SELECTED_BORDER` 這三個
+   token 本身繼續保留（`ui/theme.py` 自己的 STYLESHEET 還在用，給側欄選中項目跟
+   `flowSectionButton` 用），只是上面的註解提到「交易週誌的已選日期卡片」的那半句話拿掉。
+5. 文件同步：`ARCHITECTURE.md`（模組依賴清單、模組說明表格、DB 表格清單、分頁數量都拿掉
+   `tradingnote_journal.py`／交易週誌相關的行）、`README.md`（功能表格拿掉交易週誌那一列、
+   模組對照表拿掉 `tradingnote_journal.py` 那一列、核心功能一句話介紹拿掉「週誌」、分頁數從
+   六個改五個；順手把「個股」「部位紀錄」兩個功能說明補上今天前兩輪新增的績效面板／買賣點
+   疊圖，之前就沒更新過）、`STATUS.md`（檔案樹拿掉 `tradingnote_journal.py`、`history.db`
+   註解拿掉「週誌快照」、分頁數六個改五個、第 3 點部位紀錄拿掉「跟交易週誌一樣的」這個現在
+   無意義的比較語句、整個第 4 點「交易週誌」段落刪除、後面的個股/期貨/設定依序往前遞補編號）、
+   `tradingnote_tradejournal.py` 自己的模組 docstring（拿掉「讓 tradingnote_journal.py／
+   compute_pnl 等既有程式碼不用改」裡提到的 `tradingnote_journal.py`，`compute_pnl` 還有別的
+   呼叫端所以保留）。
+6. `test_tradingnote_flow_gui.py`：`test_full_window_six_pages_and_revision_refresh` 改名
+   `test_full_window_five_pages_and_revision_refresh`，`page_stack.count()` 斷言跟
+   `range(6)` 迴圈次數都從 6 改成 5。`test_stock_charts.py`：`tearDownClass` 上面解釋
+   QApplication 單例污染問題的註解原本舉 `test_tradingnote_journal_gui` 當例子，順手改寫成
+   不提已刪除的測試檔名（機制本身不受影響，只是例子過時了）。
+
+**驗證**：`py_compile` 過全部改動的 `.py` 檔案；`QT_QPA_PLATFORM=offscreen python -m unittest
+discover` 跑全套 255 項測試，只有 1 項失敗——`test_tradingnote_flow_gui.
+test_full_window_five_pages_and_revision_refresh` 裡 `flow_list.topLevelItem(0)` 是
+`None`。用 `git stash` 把這次改動全部暫存、在原本未改動的 `main` 上跑同一個測試，確認這個失敗
+在改動前就存在（跟分頁數量無關，是另一個既有問題），跟這次刪除無關，`git stash pop` 恢復全部
+改動。全 repo `grep` 掃過 `週誌`／`journal_tab`／`JournalTabMixin`／`tradingnote_journal`／
+`initialize_journal`／`save_portfolio_snapshot`／`journal_cards`／`journal_layout`／
+`journal_note_edit`／`journal_meta` 等關鍵字確認沒有殘留程式碼依賴（只剩兩個誤判：
+`test_tradingnote_positions_gui.py` 裡 `trade_journal_tab` 這個屬性名稱跟週誌功能無關，是
+另一個早就不存在的舊屬性的殘留斷言；`test_stock_charts.py` 的註解已經改寫見上）。
+
+**未做**／**沒有**：
+- 沒有刪除 `data/history.db` 裡實際的 `journal_meta`／`journal_entries`／
+  `portfolio_snapshots`／`portfolio_snapshot_positions` 4 張表資料——只刪程式碼，不碰使用者
+  真實資料檔，這 4 張表之後會變成沒有任何程式碼讀寫的孤兒表留在 DB 裡，之後真的要清理再另外
+  處理（DROP TABLE 是破壞性操作，沒有被要求做，也不屬於這次「刪除功能」的字面要求）。
+- 沒有打開真正的 GUI 視窗，用滑鼠確認側欄現在真的只剩五個項目、原本「交易週誌」的位置消失、
+  其餘分頁切換正常——這次驗證完全停留在 `py_compile` + offscreen 自動化測試層級，沒有人眼看過
+  實際畫面。
+- 沒有重新驗證今天之前兩輪新增的功能（部位紀錄頁的整體績效面板、個股「歷史股價」圖的買賣點
+  疊圖）——那兩輪本來就還沒做過實機視覺驗證，這輪沒有進一步處理，仍然是未驗證狀態。
+
+---
+
+## 2026-12-09（深夜）個股「歷史股價」圖疊加自己的買賣點
+
+**動機**：user 問「在個股K線中加入我個人的買賣操作」。這個 repo 目前沒有任何真正的 K 線
+（蠟燭圖／OHLC）實作，搜了 `tradingnote_technical.py`／`ui/charts/` 全部只有折線圖（收盤價、
+均線、KD、MACD...）。最接近「個股 K 線」語意、使用者點開一檔股票最先看到的就是「歷史股價」
+這張收盤價折線圖，所以疊在那上面，而不是另外做一張真正的蠟燭圖（範圍擴大很多，也不是使用者
+原本要的）。
+**改法**：`tradingnote_tradejournal.py` 新增 `list_executions_for_symbol(db_path, symbol)`——
+跟既有的 `get_trade(trade_id)` 不同，這個是依「代號」查，一次拿到同一檔股票跨多輪進出場的全部
+成交（例如光寶科(2301) 那組反覆加碼的交易，橫跨好幾個 trade_id），給「整個股票的價格走勢」
+這張圖用，不是「這一筆交易」。`ui/charts/detail.py` 的 `_populate_price_chart` 新增
+`executions` 參數，呼叫新的 `_add_trade_markers`：用 pyqtgraph 內建的 `arrow_up`／
+`arrow_down` symbol（`ScatterPlotItem`，直接重用既有的 `bubble_scatter` helper 拿 hover
+提示），買進紅色向上箭頭、賣出綠色向下箭頭——跟本專案既有的「紅漲綠跌」顏色慣例同一個方向
+（買進＝加碼＝紅、賣出＝減碼＝綠），不是另外發明一套顏色語意。成交日期（`executed_at`）用
+`date[:10]` 對應到 `price_history` 的 `dates` 清單找索引，找不到（通常是該股日線資料還沒往
+前回補到那麼早）就跳過，不猜測要畫在哪裡。`DetailChartPanel.set_data(data, executions=())`
+新增參數並存下來，只有 `_make_chart_build` 裡 `data_key == "price_history"` 的那個分頁會
+拿到；`_DETAIL_CHART_SPECS` 其他 7 張圖／`_build_comparison_tab`／`_build_technical_tab`
+都不受影響。兩個呼叫端：`ui/dialogs/stock_detail.py` 的 `StockDetailDialog` 在
+`_build_full_detail_widgets()`（第一次按「顯示完整籌碼面資訊」才建立，跟原本「不點按鈕不會
+多打查詢」的省流量邏輯一致）查一次存在 `self._trade_executions`，之後 3 個 `set_data` 呼叫點
+都帶上；`ui/tabs/positions_tab.py` 的 `_render_position_detail` 新增 `ticker=` 關鍵字參數，
+3 個呼叫點（`_load_position_detail` 的快取分支／`_on_position_detail_done`／
+`_on_position_detail_error` 的快取分支）都傳 `pos.ticker`。
+**驗證**：`py_compile` 全部四個改到的檔案；用 `QT_QPA_PLATFORM=offscreen` 拿正式
+`data/history.db` 的 2301 真實 22 筆成交，配一份自己造的、涵蓋整段日期範圍的假
+`price_history`（確保每個成交日都有對應的交易日，不會被「找不到」跳過）餵給
+`_populate_price_chart`，確認畫出的 `ScatterPlotItem` 剛好有 22 個點；另外測了「完全沒有
+成交」「完全沒有股價資料」兩個邊界情況都不會丟例外。
+**沒有**：沒有在真正的 PySide6 視窗裡打開「個股」或「部位紀錄」頁、用滑鼠親眼看過這個疊圖的
+實際排版／顏色／hover 效果——原本想透過 computer-use 開真正的 app 視覺驗證，但那條路徑被
+user 中斷（access 請求被拒絕），所以目前只做過上面這種 offscreen 的程式邏輯驗證；也沒有用
+「price_history 剛好缺某個成交日」的真實資料驗證跳過邏輯（理論上 `date_index.get()` 回傳
+`None` 就會跳過，但沒拿真的缺口資料測過）。
+
+---
+
+## 2026-12-09（晚上）部位紀錄頁新增整體績效統計面板
+
+**動機**：前面幾輪分析（勝率／賺賠比／淨利集中度）都是在對話裡手動算、每次補資料都要重算一次。
+user 問「這些在 tradingnote 中如何量化整合」，決定做成常駐面板，資料每次更新（匯入新交易、
+手動收盤舊部位）都自動反映，不用再手動跑。
+**改法**：`tradingnote_tradejournal.py` 新增 `PerformanceStats` dataclass 跟
+`compute_performance_stats(trades, top_n=2)` 純函式——只依賴既有的 `Trade.status`／
+`Trade.net_pnl`，不需要新的資料表、不用持久化（已平倉交易量還很小，每次現算即可）。賺賠比的
+公式跟 `tradingnote_backtest.py` 的 `compute_summary_metrics`（給模擬回測用）幾乎一樣，但
+沒有直接共用：回測那份還要處理 equity curve／CAGR／Sharpe，混在一起會讓單純的「交易日誌
+整體績效」函式背上不相關的參數。`ui/tabs/positions_tab.py` 的 `refresh_table()` 新增
+`performance_stats_label`（放在工具列下面、表格上面），不管「顯示歷史」勾選框有沒有打勾，
+都固定抓全部 `status="CLOSED"` 的交易去算——這個統計跟勾選框控制的「表格要不要顯示已收盤/
+已取消的列」是兩件不同的事，不應該因為使用者只想看 OPEN 部位的表格、連帶把整體績效也藏起來。
+**驗證**：`py_compile` 兩個檔案；用 `QT_QPA_PLATFORM=offscreen` 建立一個最小假物件（只塞
+`performance_stats_label`）去呼叫 `_render_performance_stats`，確認輸出的 HTML／顏色（用
+既有的 `gain_loss_color`）在「有資料」跟「完全沒有已平倉交易」兩個路徑都對；拿正式
+`data/history.db` 的 30 筆已平倉交易跑 `compute_performance_stats`，勝率 63.3%／賺賠比 3.74
+跟手動算的一致，但「淨利集中度」的前 2 名口徑跟上一輪分析不同——上一輪是以代號聚合（2308＋
+8299 三輪合計佔 99.6%），這裡是以單筆交易聚合（只有 8299 最大的那一輪＋2308，佔 81.9%，
+8299 另外兩輪沒排進前 2 名），是刻意選的較簡單實作。
+**沒有**：沒有在真正的 PySide6 視窗裡用滑鼠實際點開「部位紀錄」頁驗證排版（只驗證了
+`_render_performance_stats` 產生的 HTML 字串），這個 repo 目前似乎沒有針對
+`tradingnote_tradejournal.py` 的 pytest 測試檔，`compute_performance_stats` 沒有寫自動化
+測試，只手動跑過一次驗證數字。
+
+---
+
+## 2026-12-09（傍晚）補第四份對帳單＋改進分組演算法，找回被錯殺的交易
+
+**動機**：user 又存了 `data/250201-0630.xls`（2025-02-01～06-30）。把它跟前三份一起用
+`--dry-run` 試跑時發現，舊的 `find_incomplete_codes()`（整個代號只要「這批檔案裡淨賣出 > 淨
+買進」就整個排除）邏輯過於粗糙：手動追查台積電(2330) 的原始成交紀錄才發現，它在 2025-06-10
+有一筆賣出 480 股，但這批資料裡只查到 270 股的買進（代表另外 210 股的倉位建立在 2025-02-01
+之前）——結果整個 2330 代號被排除，連後面 2025-08-07～09-11 那一輪完全乾淨、可以正確算出成本
+的進出場也被一起丟棄。逐一檢查新排除清單裡的 `00679B`／`00687B`／`2330`／`6274`／`6509`／
+`6997` 六個代號的原始紀錄，確認全部都是同一種模式：早期一筆（或幾筆）賣超，後面接著至少一輪
+乾淨的買賣。
+**改法**：改寫 `scripts/import_order_history.py` 的 `group_into_trades()`（移除 `find_incomplete_codes`
+這個全域預篩選函式）：逐筆模擬多空時，遇到「賣出數量 > 目前追蹤到的持倉」不再整個排除該代號，
+而是只拿追蹤到的那部分平倉（手續費／證交稅按股數比例分攤，因為原始資料只有整筆的合計金額，
+沒有逐股分解），差額記錄到 `skipped` 清單（印出來、不寫入資料庫）、代表資料範圍外的舊倉位，
+平倉後照常回到空手，後面同代號若有全新一輪買賣仍會正確分組；這批「部分回填」的交易會在
+`notes` 標註金額是估算值。完全查不到任何成本基礎的賣出（空手狀態下的 SELL）才整筆跳過。
+**驗證**：先用 `--dry-run` 確認新邏輯對已經驗證過的乾淨代號（0050／1519／2301／2308／2330
+第二輪／2351／2881／6196／6548／00631L）分組結果完全不變；再確認 2330 現在正確分成「部分回填
+的早期一輪」＋「完全乾淨的 2025-08-07～09-11 一輪」兩筆，跟手動追查原始紀錄的結果一致。
+正式匯入前備份 `data/history.db`，刪掉上一輪匯入的 `trade_id` 11～24，把四份檔案一起重新
+匯入成 `trade_id` 25～55（31 筆交易，比舊邏輯多救回 8 筆）。
+**分析結果**：30 筆已平倉交易合計淨利 +1,265,486、勝率 63.3%、賺賠比約 3.74；但集中度極高——
+2308（+417,742）跟 8299／群聯 三輪交易（合計 +842,673）兩個代號加起來佔了總淨利的 99.6%，
+其餘交易整體幾乎打平打平，光寶科(2301) 那組「追價加碼沒停損」仍是單一代號最大虧損（三筆合計
+-325,618）。
+**沒有**：`006208` 那筆完全查不到任何買進的賣出沒有解開；沒有找 2025-02-01 之前的對帳單；
+`scripts/import_order_history.py` 的程式碼改動還沒跟上次匯入腳本的 commit（b8a2f4d）一起處理，
+是否要再開一個 commit 要跟 user 確認。
+
+---
+
+## 2026-12-09（下午）補第三份對帳單後重新匯入，結論翻盤
+
+**動機**：上午那次匯入（見下一則）因為只有 2026 年的兩份對帳單，台達電(2308) 被排除（賣出
+1,700 股但查到的買進只有 100 股），算出來的「整體績效」是不完整的。user 後來又存了
+`data/250701-1231.xls`（2025-07-01～12-31），補上了這段缺口。
+**改法**：`scripts/import_order_history.py` 本身沒有改——它原本就支援一次餵多份檔案、跨檔案合併
+後再分組，所以不用改程式，只要重新呼叫。但因為上午已經把舊的匯入（`trade_id` 3～10，8 筆交易）
+寫進使用者正式的 `data/history.db`，直接把新檔案跟舊檔案一起再匯入一次會造成同一批成交重複兩份，
+所以先 `DELETE FROM trades WHERE trade_id BETWEEN 3 AND 10`（schema 的 `ON DELETE CASCADE`
+會連 `trade_executions` 一起清掉），確認剩下的只有使用者自己原本測試用的 2 筆（trade_id 1、2）
+之後，再把三份檔案一起餵給腳本重新匯入。
+**結果**：148 筆成交→排除 `00675L`／`2454`／`2610`／`2646`／`6509`／`6997`／`8299` 共 34 筆
+（這批代號的倉位更早、2025-07-01 之前就建立，還是不在這三份檔案裡，一樣不猜進場價）→分組成
+14 筆交易（trade_id 11～24，13 筆平倉、1 筆未平倉）。最關鍵的變化：台達電(2308) 這次正確分組成
+一筆完整交易（2025-11-20 進場～2026-01-30 出場，均價 962.24→1214.71，**+417,742／+26.2%**），
+是全部 14 筆交易裡最大的一筆獲利。整體結論因此翻盤：13 筆已平倉交易合計淨利 **+385,448**
+（上午只用 2026 資料算出來的是淨虧 -182,536）、勝率從 57% 變成 69%、賺賠比從 0.51 變成約 2.0。
+光寶科(2301) 那三筆「追價加碼、沒有停損、分批認賠」的分析結論不受影響（那三筆都發生在 2026，
+這次補的資料跟它們無關），但「整體績效不佳」這個結論完全是上午資料不完整造成的錯誤印象。
+**驗證**：先用 `--dry-run` 把三份檔案一起跑過一次，確認分組結果（14 筆，2308 變成一筆完整的
+CLOSED）跟預期一致，再正式匯入；匯入前後都備份了 `data/history.db` 到 scratchpad。
+**沒有**：那 7 個還缺進場資料的代號（`00675L` 等）更早的對帳單沒有找到，這部分績效仍然不完整；
+沒有把這次的分析結論寫回 app 裡的任何畫面，只是口頭／對話裡跟使用者說明。
+
+---
+
+## 2026-12-09（上午）下單歷史匯入腳本
 
 **動機**：user 有券商匯出的全部下單時間資料（成交回報），想匯入既有的交易日誌並分析整體績效跟
 進出場點位有沒有一個綜合的意義。問清楚後確認資料是券商/下單軟體匯出的 CSV 或 Excel，user 放進

@@ -28,7 +28,7 @@ def _patch_gui_name(stack, name, **kwargs):
 class FlowGuiTests(unittest.TestCase):
     setUp = fixtures.FlowConsistencyTests.setUp
     period = fixtures.FlowConsistencyTests.period
-    def test_full_window_six_pages_and_revision_refresh(self):
+    def test_full_window_five_pages_and_revision_refresh(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         with ExitStack() as stack:
             for name, value in vars(app_paths).copy().items():
@@ -45,10 +45,10 @@ class FlowGuiTests(unittest.TestCase):
             window = gui.TradingNoteWindow(self.snapshot, None)
             try:
                 window.show()
-                self.assertEqual(window.page_stack.count(), 6)
+                self.assertEqual(window.page_stack.count(), 5)
                 self.assertIs(window.institutional_flow_tab.parentWidget().parentWidget(),
                               window.flow_section_stack)
-                for index in range(6):
+                for index in range(5):
                     window._set_main_page(index)
                     app.processEvents()
                     self.assertEqual(window.page_stack.currentIndex(), index)

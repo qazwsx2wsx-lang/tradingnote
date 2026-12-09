@@ -2,12 +2,12 @@
   "_readme": "全市場概念分類。manual_theme 為人工題材；official_industry 來自 TWSE／TPEx 公司基本資料並保證每檔至少一類；official_value_chain 來自 TPEx 產業價值鏈資訊平台，可一檔多標籤。請用 refresh_concepts.py --write 更新，不要手動覆蓋官方分類。",
   "generated_at": "2026-09-02",
   "coverage": {
-    "concepts": 531,
-    "assignments": 7747,
+    "concepts": 534,
+    "assignments": 7806,
     "covered_stocks": 1985,
     "coverage_pct": 100.0,
-    "multi_tagged_stocks": 1920,
-    "manual_concepts": 11,
+    "multi_tagged_stocks": 1921,
+    "manual_concepts": 14,
     "industry_concepts": 35,
     "value_chain_concepts": 485,
     "value_chain_covered_stocks": 1920,
@@ -21,7 +21,14 @@
       "stock_ids": [
         "2330",
         "2454",
-        "2379"
+        "2379",
+        "2303",
+        "3034",
+        "5347",
+        "3443",
+        "8299",
+        "6415",
+        "3661"
       ],
       "classification_type": "manual_theme"
     },
@@ -33,7 +40,12 @@
         "2382",
         "3231",
         "6669",
-        "2357"
+        "2357",
+        "2356",
+        "4938",
+        "3017",
+        "2345",
+        "2376"
       ],
       "classification_type": "manual_theme"
     },
@@ -41,7 +53,11 @@
       "name": "電源供應與工業電子",
       "description": "伺服器電源、工業電源與能源管理相關",
       "stock_ids": [
-        "2308"
+        "2308",
+        "1503",
+        "1504",
+        "2385",
+        "1519"
       ],
       "classification_type": "manual_theme"
     },
@@ -49,7 +65,9 @@
       "name": "封裝測試",
       "description": "半導體封裝測試龍頭",
       "stock_ids": [
-        "3711"
+        "3711",
+        "6239",
+        "2449"
       ],
       "classification_type": "manual_theme"
     },
@@ -57,7 +75,9 @@
       "name": "光學元件",
       "description": "手機與車用鏡頭光學元件龍頭",
       "stock_ids": [
-        "3008"
+        "3008",
+        "2393",
+        "3406"
       ],
       "classification_type": "manual_theme"
     },
@@ -67,7 +87,9 @@
       "stock_ids": [
         "2603",
         "2609",
-        "2618"
+        "2618",
+        "2615",
+        "2610"
       ],
       "classification_type": "manual_theme"
     },
@@ -77,7 +99,11 @@
       "stock_ids": [
         "2881",
         "2882",
-        "2891"
+        "2891",
+        "2886",
+        "2884",
+        "2892",
+        "2887"
       ],
       "classification_type": "manual_theme"
     },
@@ -85,7 +111,9 @@
       "name": "電信",
       "description": "現金流穩定、防禦性高的電信龍頭",
       "stock_ids": [
-        "2412"
+        "2412",
+        "3045",
+        "4904"
       ],
       "classification_type": "manual_theme"
     },
@@ -94,7 +122,9 @@
       "description": "傳產塑化原物料龍頭",
       "stock_ids": [
         "1301",
-        "1303"
+        "1303",
+        "1326",
+        "6505"
       ],
       "classification_type": "manual_theme"
     },
@@ -102,7 +132,9 @@
       "name": "鋼鐵",
       "description": "傳產鋼鐵原物料龍頭",
       "stock_ids": [
-        "2002"
+        "2002",
+        "2015",
+        "2023"
       ],
       "classification_type": "manual_theme"
     },
@@ -110,7 +142,55 @@
       "name": "民生消費",
       "description": "內需消費品牌，防禦性較高",
       "stock_ids": [
-        "1216"
+        "1216",
+        "2912",
+        "1227"
+      ],
+      "classification_type": "manual_theme"
+    },
+    {
+      "name": "AI機櫃",
+      "description": "AI伺服器機殼、滑軌等機構件供應商",
+      "stock_ids": [
+        "2059",
+        "8210",
+        "6117",
+        "2354",
+        "3013",
+        "3324"
+      ],
+      "classification_type": "manual_theme"
+    },
+    {
+      "name": "AI電源",
+      "description": "AI伺服器與資料中心用電源供應、連接器相關",
+      "stock_ids": [
+        "2308",
+        "2301",
+        "3665",
+        "3015",
+        "6781",
+        "3211",
+        "4931",
+        "8081"
+      ],
+      "classification_type": "manual_theme"
+    },
+    {
+      "name": "低軌衛星",
+      "description": "低軌衛星地面設備、射頻元件與衛星通訊相關",
+      "stock_ids": [
+        "2314",
+        "6285",
+        "3491",
+        "2412",
+        "4906",
+        "5388",
+        "3105",
+        "3016",
+        "2313",
+        "2367",
+        "3138"
       ],
       "classification_type": "manual_theme"
     },

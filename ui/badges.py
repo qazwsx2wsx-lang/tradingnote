@@ -206,4 +206,17 @@ def _populate_badge_row(layout, badges, empty_text):
         hint.setProperty("muted", True)
         hint.setWordWrap(True)
         layout.addWidget(hint)
-    layout.addStretch(1)
+
+
+def _render_theme_badges(layout, theme_names):
+    """畫一列人工題材徽章（AI機櫃／AI電源／低軌衛星...，來自 concepts.json 的
+    manual_theme，見 tradingnote_gui 的 `_ticker_theme_map`）。跟
+    `_populate_badge_row` 不同：沒有題材時整列完全清空、不佔版面，不顯示
+    「暫無題材」之類的提示——多數股票本來就沒有人工題材標籤，每次都提示反而
+    更亂，共用給「個股查詢」分頁的摘要卡與 `StockDetailDialog` 的 hero。
+    """
+    _clear_layout(layout)
+    for name in theme_names or ():
+        layout.addWidget(SignalBadge(name, tone="special"))
+    if theme_names:
+        layout.addStretch(1)

@@ -11,7 +11,7 @@ from tradingnote_tasks import run_background_task
 from tradingnote_technical import load_local_technical
 
 from ui import app_paths
-from ui.badges import _populate_badge_row, _stock_trend_badges
+from ui.badges import _populate_badge_row, _render_theme_badges, _stock_trend_badges
 from ui.components.stat_card import StatCard
 from ui.dialogs.stock_detail import StockDetailDialog
 from ui.theme import COLOR_ACCENT, COLOR_LOSS, COLOR_MUTED
@@ -91,10 +91,16 @@ class StocksTabMixin:
         self.stock_preview_button.setEnabled(False)
         self.stock_preview_trend_row = QtWidgets.QHBoxLayout()
         self.stock_preview_trend_row.setSpacing(6)
+        # 題材徽章（AI機櫃／AI電源／低軌衛星...）只在這檔股票真的有人工題材標籤
+        # 時才顯示（見 _on_stock_selected），沒有的話這一列完全不放東西、不佔
+        # 空間，不像趨勢徽章那樣永遠顯示一句「暫無資料」的提示文字。
+        self.stock_preview_theme_row = QtWidgets.QHBoxLayout()
+        self.stock_preview_theme_row.setSpacing(6)
         preview_layout.addWidget(preview_caption)
         preview_layout.addWidget(self.stock_preview_title)
         preview_layout.addSpacing(8)
         preview_layout.addWidget(self.stock_preview_price)
+        preview_layout.addLayout(self.stock_preview_theme_row)
         preview_layout.addLayout(self.stock_preview_trend_row)
         preview_layout.addWidget(self.stock_preview_meta)
         preview_layout.addStretch(1)
@@ -225,6 +231,7 @@ class StocksTabMixin:
             self.stock_preview_meta.setText("雙擊股票可開啟完整估值與法人資訊。")
             self.stock_preview_button.setEnabled(False)
             _clear_layout(self.stock_preview_trend_row)
+            _clear_layout(self.stock_preview_theme_row)
             self._stock_trend_timer.stop()
             self._stock_trend_expected_ticker = None
             return
@@ -233,6 +240,7 @@ class StocksTabMixin:
         market = item.data(0, QtCore.Qt.UserRole + 1) or "—"
         industry = item.data(0, QtCore.Qt.UserRole + 2) or "未分類"
         self.stock_preview_title.setText(f"{name}　{ticker}")
+        _render_theme_badges(self.stock_preview_theme_row, self._ticker_theme_map.get(ticker))
         # load_local_technical 內含 SQLite 查詢＋全歷史技術指標運算，改成
         # debounce（120ms，方向鍵快速瀏覽時不必每格都觸發）＋背景執行緒
         # （見 _load_stock_trend_badges），不在選取事件裡同步卡住主執行緒。

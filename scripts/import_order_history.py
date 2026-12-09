@@ -15,8 +15,12 @@ trade_executions），取代手動一筆一筆輸入。
 的 BUY 視為加碼、SELL 視為減碼；減到 0 視為平倉，之後若再出現同代號的 BUY 會開全新一筆
 交易。這是「一次完整進出場週期＝一筆交易」的分法，不是「每一天」或「每一筆成交」。
 
-會自動排除「賣出股數大於檔案裡查到的買出股數」的代號（代表有一部分倉位是這些檔案的時間
-範圍之前就建立的，不在檔案裡），並印出來、不會猜測進場價。
+**倉位建立在資料範圍之前**（賣出股數找不到對應的買進）無法避免——不會猜測進場價。但不會
+整個代號都放棄：只要「目前追蹤到的股數」不夠賣，就只拿追蹤到的那一部分去平倉（手續費／
+交易稅按股數比例分攤），剩下賣不掉（沒有成本基礎）的部分當作資料範圍外的舊倉位跳過、
+繼續往後處理——同一代號後面若有全新的一輪買賣，一樣能正確抓到。這種「部分回填」的交易
+會在 notes 標註，報表／分析時留意金額是估算值。完全沒有已知成本基礎的賣出（空手狀態下
+出現的 SELL）會整筆跳過，印在「資料範圍外、略過」清單裡。
 
 **不會自動去重**：同一份檔案跑兩次會建立兩份重複的交易，請不要對同一個日期範圍重複匯入。
 """
@@ -72,45 +76,58 @@ def load_records(paths):
     return records
 
 
-def find_incomplete_codes(records):
-    """找出賣出股數大於買進股數的代號：代表有部分倉位是檔案時間範圍之前建立的，
-    不在這批資料裡，進場價無法得知。"""
-    net_qty = {}
-    for rec in records:
-        signed = rec["qty"] if rec["action"] == "BUY" else -rec["qty"]
-        net_qty[rec["code"]] = net_qty.get(rec["code"], 0.0) + signed
-    return {code for code, qty in net_qty.items() if qty < -1e-6}
-
-
 def group_into_trades(records):
-    """依代號逐筆模擬多空，回傳 [{code, name, side, executions, open_qty}]。"""
+    """依代號逐筆模擬多空，回傳 (trades, skipped)。
+
+    trades：[{code, name, side, executions, open_qty, partial}]。
+    skipped：[(code, date, qty, price, reason)]——完全或部分找不到成本基礎、被跳過的
+    賣出股數，給 main() 印出來讓使用者知道還缺哪些資料。
+
+    賣出數量大於目前追蹤到的持倉時，只拿追蹤到的那一部分平倉（手續費／交易稅按股數
+    比例分攤），超過的部分視為資料範圍之前就有的舊倉位，跳過、不計入任何交易；平倉後
+    恢復空手，後面若同代號再出現全新一輪買賣仍會正確分組。完全找不到成本基礎的賣出
+    （空手狀態下出現 SELL）整筆跳過。"""
     trades = []
+    skipped = []
     open_trade_by_code = {}
     for rec in records:
         code = rec["code"]
         trade = open_trade_by_code.get(code)
-        if trade is None:
-            if rec["action"] != "SELL":
+
+        if rec["action"] == "BUY":
+            if trade is None:
                 trade = {"code": code, "name": rec["name"], "side": "LONG",
-                          "open_qty": 0.0, "executions": []}
+                          "open_qty": 0.0, "executions": [], "partial": False}
                 open_trade_by_code[code] = trade
                 trades.append(trade)
-            else:
-                raise ValueError(
-                    f"{code} 在空手狀態下出現 SELL（{rec}）——這個代號應該已經被排除，"
-                    "請檢查 find_incomplete_codes 的結果"
-                )
-
-        trade["executions"].append(rec)
-        if rec["action"] == "BUY":
+            trade["executions"].append(rec)
             trade["open_qty"] += rec["qty"]
+            continue
+
+        # SELL
+        available = trade["open_qty"] if trade else 0.0
+        if available <= 1e-6:
+            skipped.append((code, rec["date"], rec["qty"], rec["price"],
+                             "空手狀態下出現賣出，找不到任何對應的買進"))
+            continue
+
+        known_qty = min(rec["qty"], available)
+        excess_qty = rec["qty"] - known_qty
+        if excess_qty > 1e-6:
+            fraction = known_qty / rec["qty"]
+            trade["executions"].append(
+                {**rec, "qty": known_qty, "commission": rec["commission"] * fraction,
+                 "tax": rec["tax"] * fraction}
+            )
+            trade["partial"] = True
+            skipped.append((code, rec["date"], excess_qty, rec["price"],
+                             "賣出數量超過目前追蹤到的持倉，差額視為資料範圍外的舊倉位"))
         else:
-            trade["open_qty"] -= rec["qty"]
-            if trade["open_qty"] < -1e-6:
-                raise ValueError(f"{code} 賣出數量超過目前持倉（{rec}）")
-            if abs(trade["open_qty"]) < 1e-6:
-                del open_trade_by_code[code]  # 平倉；下一筆同代號 BUY 會開新交易
-    return trades
+            trade["executions"].append(rec)
+        trade["open_qty"] -= known_qty
+        if abs(trade["open_qty"]) < 1e-6:
+            del open_trade_by_code[code]  # 平倉；下一筆同代號 BUY 會開新交易
+    return trades, skipped
 
 
 def import_trades(db_path, trades):
@@ -118,6 +135,10 @@ def import_trades(db_path, trades):
     trade_ids = []
     for trade in trades:
         executions = trade["executions"]
+        notes = f"歷史下單回填（{trade['name']}），無原始停損規劃，initial_stop_loss 為佔位值。"
+        if trade["partial"]:
+            notes += (" 注意：其中至少一筆賣出的數量超過這批資料查到的買進，"
+                      "已經只取查得到成本基礎的部分平倉、差額略過，金額為估算值。")
         trade_id = journal.open_trade(
             db_path,
             symbol=trade["code"],
@@ -128,7 +149,7 @@ def import_trades(db_path, trades):
             # 不代表真的有設過停損。
             initial_stop_loss=executions[0]["price"],
             opened_at=executions[0]["date"],
-            notes=f"歷史下單回填（{trade['name']}），無原始停損規劃，initial_stop_loss 為佔位值。",
+            notes=notes,
         )
         for rec in executions:
             journal.record_execution(
@@ -158,22 +179,23 @@ def main():
     args = parser.parse_args()
 
     records = load_records(args.files)
-    incomplete = find_incomplete_codes(records)
-    kept = [r for r in records if r["code"] not in incomplete]
-    excluded = [r for r in records if r["code"] in incomplete]
-
     print(f"解析 {len(args.files)} 份檔案，共 {len(records)} 筆成交。")
-    if incomplete:
-        print(f"排除以下代號（賣出股數 > 這批檔案裡的買進股數，進場價不在資料範圍內）："
-              f"{sorted(incomplete)}（共 {len(excluded)} 筆）")
 
-    trades = group_into_trades(kept)
+    trades, skipped = group_into_trades(records)
+    if skipped:
+        skipped_qty = sum(s[2] for s in skipped)
+        print(f"略過 {len(skipped)} 筆賣出（共 {skipped_qty:.0f} 股，找不到成本基礎，"
+              f"代表倉位建立在這批檔案的時間範圍之前）：")
+        for code, date, qty, price, reason in skipped:
+            print(f"  {code:8} {date}  賣出 {qty:.0f} 股 @ {price:g}：{reason}")
+
     print(f"分組成 {len(trades)} 筆交易：")
     for trade in trades:
         status = "OPEN" if abs(trade["open_qty"]) > 1e-6 else "CLOSED"
+        flag = "（部分回填，見 notes）" if trade["partial"] else ""
         execs = trade["executions"]
         print(f"  {trade['code']:8} {trade['name']:14} {len(execs):>2} 筆成交，"
-              f"{execs[0]['date']} ~ {execs[-1]['date']}，{status}")
+              f"{execs[0]['date']} ~ {execs[-1]['date']}，{status}{flag}")
 
     if args.dry_run:
         print("（--dry-run，沒有寫入資料庫）")

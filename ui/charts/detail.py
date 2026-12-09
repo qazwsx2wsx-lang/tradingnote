@@ -11,6 +11,7 @@ from tradingnote_technical import calculate_indicators
 
 from ui.charts.base import (
     apply_chart_theme,
+    bubble_scatter,
     clear_zoom_limits,
     empty_state,
     fit_series,
@@ -65,12 +66,14 @@ def _start_series_chart(chart, dates):
     return list(range(len(dates)))
 
 
-def _populate_price_chart(chart, price_history):
+def _populate_price_chart(chart, price_history, executions=()):
     """歷史股價走勢圖：price_history 是 fetch_stock_price_history() 的回傳格式
     （list of {"date":, "close":, ...}，由舊到新排序），跟其他幾張圖吃的
     {"dates":, "series":/"vpt":/"mfi":} dict 格式不同，這裡直接吃 list。只畫
     收盤價（使用者要的是「歷史股價資訊圖」，不是另外疊漲跌%／成交量，避免跟
-    其他幾張圖一樣的軸混在一起）。點擊查值走 StockChart 共用的虛線＋readout。"""
+    其他幾張圖一樣的軸混在一起）。點擊查值走 StockChart 共用的虛線＋readout。
+    executions 是這個代號自己的買賣成交（tradingnote_tradejournal
+    .list_executions_for_symbol()），疊加成買賣點，見 _add_trade_markers。"""
     chart.clear()
     if not price_history:
         return
@@ -79,9 +82,40 @@ def _populate_price_chart(chart, price_history):
     closes = [row["close"] for row in price_history]
     x = _start_series_chart(chart, dates)
     line(chart, x, closes, "收盤價")
+    _add_trade_markers(chart, dates, closes, executions)
     set_axis_label(chart, "left", "收盤價（元）")
     set_title(chart, f"歷史股價｜近 {len(dates)} 個交易日")
     fit_series(chart, x, closes)
+
+
+def _add_trade_markers(chart, dates, closes, executions):
+    """把使用者自己的買賣成交疊在股價線上：買進用紅色向上箭頭、賣出用綠色
+    向下箭頭（跟本專案「紅漲綠跌」同一個方向——買進＝加碼＝紅，賣出＝減碼＝
+    綠），滑鼠移上去會顯示動作／數量／價格／日期。成交日期對不到
+    price_history 範圍內的交易日（通常是該檔股票的日線資料還沒往前回補到
+    那麼早）直接跳過，不猜測要畫在哪裡。"""
+    if not executions:
+        return
+    date_index = {date: i for i, date in enumerate(dates)}
+    spots = []
+    for execution in executions:
+        index = date_index.get(execution.executed_at[:10])
+        if index is None:
+            continue
+        is_buy = execution.action == "BUY"
+        spots.append({
+            "pos": (index, closes[index]),
+            "size": 14,
+            "symbol": "arrow_up" if is_buy else "arrow_down",
+            "brush": pg.mkBrush(COLOR_GAIN if is_buy else COLOR_LOSS),
+            "pen": pg.mkPen(None),
+            "data": {
+                "tip": f"{'買進' if is_buy else '賣出'} {execution.qty:g} 股 @ "
+                       f"{execution.price:g}（{execution.executed_at[:10]}）"
+            },
+        })
+    if spots:
+        chart.addItem(bubble_scatter(spots))
 
 
 def _populate_cumulative_flow_chart(chart, history, title):
@@ -582,6 +616,7 @@ class DetailChartPanel:
         self.tabs = QtWidgets.QTabWidget()
         self._lazy = LazyTabBuilder(self.tabs)
         self._data = None
+        self._executions = ()  # 這個代號自己的買賣成交，疊在「歷史股價」圖上
         self._technical_cache = None  # (data, technical_data)，data 換了才重算
         self._chart_states = []  # 對應 _DETAIL_CHART_SPECS，每項 {"chart": StockChart|None}
         for tab_label, _group_label, data_key, populate_fn, _series_fn in _DETAIL_CHART_SPECS:
@@ -601,7 +636,11 @@ class DetailChartPanel:
                 apply_chart_theme(chart)
                 container.layout().addWidget(chart_page(chart))
                 state["chart"] = chart
-            populate_fn(chart, (self._data or {}).get(data_key))
+            payload = (self._data or {}).get(data_key)
+            if data_key == "price_history":
+                populate_fn(chart, payload, self._executions)
+            else:
+                populate_fn(chart, payload)
         return build
 
     def _technical_data(self):
@@ -641,14 +680,18 @@ class DetailChartPanel:
         sources.extend(_technical_comparison_sources(self._technical_data()))
         widget.set_sources(sources)
 
-    def set_data(self, data):
+    def set_data(self, data, executions=()):
         """換股票／換部位／背景查詢回來新資料時呼叫：更新內部資料、把全部
         分頁標成「下次被切到時要重新 populate」，並立刻重新 populate 目前
         作用中的分頁——其餘分頁維持延遲，等使用者真的切過去才會用新資料
         重新 populate。data 是 None 時（例如未選取任何部位）目前分頁會顯示
         對應的「查無資料」空狀態，跟原本 _populate_*_chart(chart, None) 的
-        行為一致。"""
+        行為一致。executions 是這個代號自己的買賣成交（見
+        tradingnote_tradejournal.list_executions_for_symbol），疊加在「歷史
+        股價」分頁上；呼叫端沒有股票可對應時（例如還沒選取任何部位）用
+        預設值 ()，不會疊出任何點。"""
         self._data = data
+        self._executions = executions
         self._technical_cache = None
         self._lazy.reset()
         self._lazy.activate_current()

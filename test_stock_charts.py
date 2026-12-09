@@ -17,10 +17,9 @@ class StockChartTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         # QApplication 是整個測試 process 共用的單例，setFont／setStyleSheet
-        # 不重設的話會漏到後面才跑的其他測試檔（例如 test_tradingnote_journal_gui
-        # 的視窗在有這份 STYLESHEET 時，QPushButton 的 padding/min-height 會讓
-        # journal_cards 的 setFixedHeight() 在版面空間不足時被壓縮到遠小於
-        # 132/164，跟這裡的圖表測試完全無關卻被牽連而失敗）。
+        # 不重設的話會漏到後面才跑的其他測試檔（這份 STYLESHEET 的
+        # QPushButton padding/min-height 會讓別的測試檔視窗裡固定高度的卡片
+        # 被壓縮到遠小於預期尺寸，跟這裡的圖表測試完全無關卻被牽連而失敗）。
         cls.app.setStyleSheet("")
         cls.app.setFont(QtGui.QFont())
 

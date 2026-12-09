@@ -12,7 +12,7 @@
 
 核心模組（部位模型、API 呼叫、SQLite、計算邏輯）完全不 import 任何 UI 套件、不依賴 `PySide6`；CLI（`tradingnote.py`）與 GUI（`tradingnote_gui.py`）各自 import 同一批核心模組，各自實作顯示與互動方式。這個原則從專案一開始（Tkinter 版）就存在，換成 PySide6 + pyqtgraph 之後依然成立——只有介面層換了套件，核心層完全沒被影響。
 
-**依賴**：核心模組（`tradingnote_core.py`／`tradingnote_history.py`／`tradingnote_institutional.py`／`tradingnote_finmind.py`／`tradingnote_taifex.py`／`tradingnote_technical.py`／`tradingnote_journal.py`／`tradingnote_concepts.py`／`tradingnote_http.py`／`tradingnote_cache.py`／`tradingnote_paths.py`／`tradingnote_api_config.py`）與 CLI 全部零外部依賴（純 stdlib：`urllib`／`sqlite3`／`json`）。只有 `tradingnote_gui.py`、`ui/` 套件跟 `tradingnote_tasks.py`（GUI 專用的背景執行緒 helper）需要 `PySide6`＋`pyqtgraph`。
+**依賴**：核心模組（`tradingnote_core.py`／`tradingnote_history.py`／`tradingnote_institutional.py`／`tradingnote_finmind.py`／`tradingnote_taifex.py`／`tradingnote_technical.py`／`tradingnote_concepts.py`／`tradingnote_http.py`／`tradingnote_cache.py`／`tradingnote_paths.py`／`tradingnote_api_config.py`）與 CLI 全部零外部依賴（純 stdlib：`urllib`／`sqlite3`／`json`）。只有 `tradingnote_gui.py`、`ui/` 套件跟 `tradingnote_tasks.py`（GUI 專用的背景執行緒 helper）需要 `PySide6`＋`pyqtgraph`。
 
 **執行環境**：專案在自己的 `.venv` 裡跑（Windows 上是 `.venv/Scripts/python.exe`，之前 macOS 上是 Homebrew `python3.12`）。**不要用系統內建的 `python`**——實測系統 Python 3.14 對 TLS 憑證鏈驗證變嚴格，TWSE／TPEX 的憑證缺少 Subject Key Identifier 擴充欄位會導致 `SSL: CERTIFICATE_VERIFY_FAILED`，這不是 API 本身的問題，只有用專案 `.venv`（3.12.10）才會穩定成功。
 
@@ -43,7 +43,6 @@
   tradingnote_technical.py     技術指標計算（純數學，吃 OHLCV list，不碰網路／DB）
   tradingnote_finmind.py       FinMind API（需 token；import tradingnote_core 的估值函式做上櫃 fallback）
   tradingnote_taifex.py        TAIFEX 期貨行情＋大額交易人未沖銷部位（含自己的歷史表，見下方「資料儲存」）
-  tradingnote_journal.py       交易週誌／持股週曆（自己的資料表，不依賴 history.py／finmind.py）
   tradingnote_concepts.py      概念股分類（讀 concepts.json，人工維護，不打任何 API）
         │
         ▼
@@ -77,8 +76,7 @@
 - **`tradingnote_technical.py`**：24 類技術指標的純函式計算（MA/EMA/KD/MACD/RSI/布林通道/OBV/VPT/MFI…），輸入是共用的 OHLCV bars，不觸網、不觸 DB，方便獨立測試（`test_tradingnote_technical.py`）。
 - **`tradingnote_finmind.py`**（約 700 行，第二大核心模組）：FinMind v4 API 的所有資料集查詢（本益比、三大法人、融資融券、外資持股、借券、技術指標用價格序列），統一走 `TTLCache` 做行程內快取，額度統計（`get_call_count`）供 GUI 判斷是否該提早停止批次回補。
 - **`tradingnote_taifex.py`**：TAIFEX 期貨每日行情、大額交易人未沖銷部位（即時＋歷史，`large_traders_history` 表的 schema 跟讀寫都在這裡）、股票期貨標的對照。
-- **`tradingnote_journal.py`**：交易週誌與持股週曆，自己的 4 張表（`journal_meta`／`journal_entries`／`portfolio_snapshots`／`portfolio_snapshot_positions`），獨立的 `_connect()`，跟其他模組的表互不干涉。
-- **`tradingnote_tradejournal.py`**：部位／交易的唯一資料來源，自己的 6 張表（`strategies`／`tags`／`trades`／`trade_executions`／`trade_tags`／`trade_analytics`）。「部位」＝目前 OPEN 的交易：`trade_as_position()`／`list_positions()`／`list_open_positions()` 把 `trades` 映射成 `tradingnote_core.Position`（唯讀 view-model），讓 `tradingnote_journal.py`／`compute_pnl()` 等既有程式碼不用改；`open_position()`／`update_position_plan()`／`cancel_empty_position()` 是 GUI／CLI 操作部位的入口。單方向 import `tradingnote_core`（`Position`／`lookup_price`／`validate_position_input`），`tradingnote_core.py` 不會回頭 import 這裡。
+- **`tradingnote_tradejournal.py`**：部位／交易的唯一資料來源，自己的 6 張表（`strategies`／`tags`／`trades`／`trade_executions`／`trade_tags`／`trade_analytics`）。「部位」＝目前 OPEN 的交易：`trade_as_position()`／`list_positions()`／`list_open_positions()` 把 `trades` 映射成 `tradingnote_core.Position`（唯讀 view-model），讓 `compute_pnl()` 等既有程式碼不用改；`open_position()`／`update_position_plan()`／`cancel_empty_position()` 是 GUI／CLI 操作部位的入口。單方向 import `tradingnote_core`（`Position`／`lookup_price`／`validate_position_input`），`tradingnote_core.py` 不會回頭 import 這裡。
 - **`tradingnote_legacy_positions.py`**：舊版 `positions.json` 一次性搬遷用（`load_legacy_positions`／`archive_legacy_positions_file`），只有 GUI 啟動流程（`tradingnote_gui.main`）與 CLI 啟動流程（`tradingnote.main`）會呼叫；之後沒有使用者還留著 `positions.json` 時可以整個刪除這個模組。
 - **`tradingnote_concepts.py`**：讀 `concepts.json`（人工維護的概念股清單），不打任何 API。
 
@@ -87,7 +85,7 @@
 - **`tradingnote_gui.py`**（約 470 行，2026-10-01 拆檔後）：只放 `TradingNoteWindow` 外殼＋`main()`。各分頁的方法放在 `ui/tabs/*_tab.py` 的 mixin（`FlowTabMixin`／`StocksTabMixin`／…），透過多重繼承併入視窗——選 mixin 而不是獨立 page widget，是因為這些方法大量共用視窗的 `self` 狀態，mixin 可以零行為改動地搬出來；之後要改成像 `ui/pages/institutional_flow_page.py` 那樣的獨立頁面，可以一頁一頁做。
   - **`ui/` 依賴方向**：`tradingnote_gui` → `ui/tabs` → `ui/dialogs` → `ui/charts` → `ui/widgets`／`ui/format`／`ui/badges`／`ui/workers`／`ui/theme`。`ui/*` 一律不 import `tradingnote_gui`（避免循環）。
   - **資料檔路徑**：GUI 程式碼一律寫 `app_paths.HISTORY_DB_PATH`（`from ui import app_paths`，呼叫當下讀模組屬性），不要 `from ui.app_paths import HISTORY_DB_PATH`——測試靠覆寫 `ui.app_paths` 的屬性隔離資料，直接 import 名稱會讓覆寫失效。
-  - 視窗外觀：左側導覽列（2026-09-14 從上方分頁改版）+ 右側 `QStackedWidget`，六個分頁：資金流向分析（含法人方向、法人資金流去哪？子頁）、部位紀錄、交易週誌、個股查詢、期貨行情、設定。目前是最需要持續拆分/去重的檔案，見「已知架構債務」。
+  - 視窗外觀：左側導覽列（2026-09-14 從上方分頁改版）+ 右側 `QStackedWidget`，五個分頁：資金流向分析（含法人方向、法人資金流去哪？子頁）、部位紀錄、個股查詢、期貨行情、設定（**2026-12-09**：原本的「交易週誌」分頁連同 `tradingnote_journal.py` 已整個移除）。目前是最需要持續拆分/去重的檔案，見「已知架構債務」。
 
 ---
 
@@ -111,7 +109,6 @@
 | `screener_results`／`screener_runs` | 每日選股入選名單與各次篩選摘要 | `tradingnote_screener.py` |
 | `daily_margin`／`tdcc_holders` | 融資融券逐日餘額、集保週分散表 | `tradingnote_chips.py` |
 | `daily_institutional`／`market_summary`／`institutional_calendar`／`sector_map`／`sector_metrics`／`stock_metrics` | 三大法人歷史、交易所公布金額、類股對照與預先計算指標 | `tradingnote_institutional_history.py` |
-| `journal_meta`／`journal_entries`／`portfolio_snapshots`／`portfolio_snapshot_positions` | 交易週誌與持股快照 | `tradingnote_journal.py` |
 | `strategies`／`tags`／`trades`／`trade_executions`／`trade_tags`／`trade_analytics` | 部位／交易的唯一資料來源：策略、標籤、逐筆交易與成交明細、復盤診斷。「部位」＝目前 OPEN 的 `trades` 列（2026-10-24 取代 `positions.json`） | `tradingnote_tradejournal.py` |
 
 **共用同一個實體檔案，但 schema／連線各自獨立**：每個擁有模組都有自己的 `_connect(db_path)`，各自用 `CREATE TABLE IF NOT EXISTS` 建自己的表，一律 `PRAGMA journal_mode=WAL` + `timeout=30`（多執行緒/多行程同時讀寫同一個檔案時，WAL 讓讀者不擋寫者、`timeout` 給排隊的寫入緩衝）。三個擁有模組彼此不 import 對方的 `_connect()`，只有需要跨模組查資料時才 import 對方暴露出來的讀寫函式（例如 `tradingnote_taifex.py` 會 import `tradingnote_history.py` 的交易日期輔助函式，但不會碰它的表）。

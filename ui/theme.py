@@ -69,8 +69,8 @@ TONE_COLORS = {
     "neutral": (COLOR_NEUTRAL, COLOR_NEUTRAL_TINT),
 }
 
-# 「選取／已勾選」狀態的底色與文字色——側欄選中項目、可勾選按鈕組（flowSectionButton）、
-# 交易週誌的已選日期卡片，語意相同，統一用同一組 token。
+# 「選取／已勾選」狀態的底色與文字色——側欄選中項目、可勾選按鈕組（flowSectionButton），
+# 語意相同，統一用同一組 token。
 COLOR_SELECTED_BG = "#1E2A3F"
 COLOR_SELECTED_TEXT = COLOR_ACCENT_ACTIVE
 COLOR_SELECTED_BORDER = "#2C4A73"

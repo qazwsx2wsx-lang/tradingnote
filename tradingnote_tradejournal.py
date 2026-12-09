@@ -2,7 +2,7 @@
 
 部位（Position）＝目前還 OPEN 的交易：trade_as_position／list_positions／
 list_open_positions 把 trades 資料表映射成既有的 Position view-model，讓
-tradingnote_journal.py／compute_pnl 等既有程式碼完全不用改；open_position／
+compute_pnl 等既有程式碼完全不用改；open_position／
 update_position_plan／cancel_empty_position／migrate_legacy_position 則是
 GUI／CLI 操作部位時實際寫入 trades 的入口，取代舊版 positions.json 的
 add_position／update_position／remove_position。"""
@@ -54,6 +54,18 @@ class TradeAnalytics:
     realized_r: float | None
     holding_duration_seconds: int | None
     updated_at: str
+
+
+@dataclass(frozen=True)
+class PerformanceStats:
+    num_closed: int
+    num_wins: int
+    num_losses: int
+    win_rate_pct: float | None
+    profit_factor: float | None
+    total_net_pnl: float
+    top_contributors: tuple[tuple[int, str, float], ...]
+    top_contributors_share_pct: float | None
 
 
 @dataclass(frozen=True)
@@ -671,6 +683,66 @@ def list_trades(
         return [_row_to_trade(row) for row in rows]
     finally:
         conn.close()
+
+
+def list_executions_for_symbol(db_path, symbol):
+    """回傳某代號所有交易（不限 status，跨多次進出場）的逐筆成交，依時間排序。
+
+    給「歷史股價」圖疊加使用者自己的買賣點用——那張圖是看整個代號的價格走勢，
+    不是看單一筆 trade，所以直接用代號查 trade_executions，不透過
+    get_trade(trade_id)。"""
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT e.execution_id, e.trade_id, e.action, e.price, e.qty, "
+            "e.commission, e.slippage, e.executed_at "
+            "FROM trade_executions e JOIN trades t ON t.trade_id = e.trade_id "
+            "WHERE t.symbol = ? ORDER BY e.executed_at, e.execution_id",
+            (symbol,),
+        ).fetchall()
+        return tuple(TradeExecution(*r) for r in rows)
+    finally:
+        conn.close()
+
+
+def compute_performance_stats(trades, top_n=2):
+    """從已平倉交易算整體績效：勝率、賺賠比、淨利集中度。
+
+    集中度（top_contributors／top_contributors_share_pct）是前 `top_n` 筆淨利
+    最高的交易佔總淨利的比例——勝率跟賺賠比是平均數字，看不出績效是很多筆小賺
+    累積出來的，還是靠少數幾筆大波段撐起來的，集中度補上這一塊。`trades` 可以
+    是任何狀態混雜的清單，這裡只會看 status == "CLOSED" 的部分。"""
+    closed = [t for t in trades if t.status == "CLOSED"]
+    wins = [t for t in closed if t.net_pnl > 0]
+    losses = [t for t in closed if t.net_pnl < 0]
+    num_closed = len(closed)
+    total_net_pnl = sum(t.net_pnl for t in closed)
+
+    if not losses:
+        profit_factor = None  # 沒有輸的交易，比率沒有意義（分母為零）
+    elif not wins:
+        profit_factor = 0.0
+    else:
+        profit_factor = sum(t.net_pnl for t in wins) / abs(sum(t.net_pnl for t in losses))
+
+    ranked = sorted(closed, key=lambda t: t.net_pnl, reverse=True)[:top_n]
+    top_contributors = tuple((t.trade_id, t.symbol, t.net_pnl) for t in ranked)
+    top_share = (
+        sum(pnl for _tid, _symbol, pnl in top_contributors) / total_net_pnl * 100
+        if total_net_pnl > 0
+        else None
+    )
+
+    return PerformanceStats(
+        num_closed=num_closed,
+        num_wins=len(wins),
+        num_losses=len(losses),
+        win_rate_pct=(len(wins) / num_closed * 100) if num_closed else None,
+        profit_factor=profit_factor,
+        total_net_pnl=total_net_pnl,
+        top_contributors=top_contributors,
+        top_contributors_share_pct=top_share,
+    )
 
 
 # ---------------------------------------------------------------------------

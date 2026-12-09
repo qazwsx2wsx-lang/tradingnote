@@ -15,7 +15,6 @@ from tradingnote_core import (
     snapshot_staleness_warnings,
 )
 from tradingnote_flow import FlowAnalysisService
-from tradingnote_journal import initialize_journal
 from tradingnote_legacy_positions import archive_legacy_positions_file, load_legacy_positions
 from tradingnote_single_instance import ensure_single_instance
 from tradingnote_tasks import wait_for_background_tasks
@@ -28,7 +27,6 @@ from ui.format import _format_fetched_at, _snapshot_date
 from ui.pages.institutional_flow_page import InstitutionalFlowPage
 from ui.tabs.flow_tab import FlowTabMixin
 from ui.tabs.futures_tab import FuturesTabMixin
-from ui.tabs.journal_tab import JournalTabMixin
 from ui.tabs.positions_tab import PositionsTabMixin
 from ui.tabs.settings_tab import SettingsTabMixin
 from ui.tabs.stocks_tab import StocksTabMixin
@@ -46,7 +44,6 @@ class TradingNoteWindow(
     FlowTabMixin,
     StocksTabMixin,
     PositionsTabMixin,
-    JournalTabMixin,
     FuturesTabMixin,
     SettingsTabMixin,
     QtWidgets.QMainWindow,
@@ -69,11 +66,16 @@ class TradingNoteWindow(
 
         self.settings = load_settings(app_paths.SETTINGS_PATH)
         self.positions = list_open_positions(app_paths.HISTORY_DB_PATH, snapshot=snapshot)
-        initialize_journal(app_paths.HISTORY_DB_PATH, self.positions)
         # 概念目錄在啟動時讀入一次；重建 concepts.json 後需重開程式，
         # 才會讓持股概念標籤與資金流向分類同時更新。
         self._concepts = load_concepts()
         self._ticker_concept_map = build_ticker_concept_map(self._concepts)
+        # 「個股查詢」頁的題材徽章只挑人工維護的 manual_theme（AI機櫃／AI電源／
+        # 低軌衛星等），不要跟 _ticker_concept_map 一樣混進官方產業／價值鏈——
+        # 一檔股票的價值鏈標籤常常有幾十個，全部顯示在徽章列會比沒有更亂。
+        self._ticker_theme_map = build_ticker_concept_map(
+            [c for c in self._concepts if (c.get("classification_type") or "manual_theme") == "manual_theme"]
+        )
         self._classification_catalog = build_classification_catalog(self._concepts)
         self.snapshot = snapshot
         self.last_error = last_error
@@ -123,7 +125,6 @@ class TradingNoteWindow(
         self.flow_tab = QtWidgets.QWidget()
         self.institutional_flow_tab = InstitutionalFlowPage(app_paths.HISTORY_DB_PATH)
         self.positions_tab = QtWidgets.QWidget()
-        self.journal_tab = QtWidgets.QWidget()
         self.stocks_tab = QtWidgets.QWidget()
         self.futures_tab = QtWidgets.QWidget()
         self.settings_tab = QtWidgets.QWidget()
@@ -132,7 +133,6 @@ class TradingNoteWindow(
         self._page_specs = (
             (self.flow_tab, "資金流向", "市場族群、排行與法人方向"),
             (self.positions_tab, "部位紀錄", "持股損益、交易設定與日誌"),
-            (self.journal_tab, "交易週誌", "每週持股變化與交易筆記"),
             (self.stocks_tab, "個股查詢", "全市場股票搜尋與基本資料"),
             (self.futures_tab, "期貨行情", "期貨盤後與大額交易人部位"),
             (self.settings_tab, "設定", "資料同步、回補與本機偏好"),
@@ -210,7 +210,6 @@ class TradingNoteWindow(
 
         self._build_flow_tab()
         self._build_positions_tab()
-        self._build_journal_tab()
         self._build_stocks_tab()
         self._build_futures_tab()
         self._build_settings_tab()
@@ -292,28 +291,6 @@ class TradingNoteWindow(
             item_height = 40 if compact else 44
             for row in range(self.main_navigation.count()):
                 self.main_navigation.item(row).setSizeHint(QtCore.QSize(0, item_height))
-        elif hasattr(self, "tabs"):
-            # 測試用的精簡 journal harness 仍以 QTabWidget 提供 icon size API。
-            self.tabs.setIconSize(QtCore.QSize(24 if compact else 22, 24 if compact else 22))
-
-        if hasattr(self, "journal_layout"):
-            journal_margin = 6 if compact else 10
-            self.journal_layout.setContentsMargins(
-                journal_margin, journal_margin, journal_margin, journal_margin
-            )
-            self.journal_layout.setSpacing(7 if compact else 10)
-            self.journal_previous_button.setText("上週" if compact else "上一週")
-            self.journal_today_button.setText("本週" if compact else "回到本週")
-            self.journal_next_button.setText("下週" if compact else "下一週")
-            self.journal_jump_label.setVisible(not compact)
-            self.journal_date_edit.setDisplayFormat("MM-dd" if compact else "yyyy-MM-dd")
-            card_height = 132 if compact else 164
-            card_min_width = 64 if compact else 92
-            for card in self.journal_cards:
-                card.setFixedHeight(card_height)
-                card.setMinimumWidth(card_min_width)
-            if self.journal_days:
-                self._refresh_journal_week()
 
         if hasattr(self, "stock_search_hint"):
             self.stock_search_hint.setVisible(not compact)
@@ -423,18 +400,7 @@ class TradingNoteWindow(
         self._refresh_history_status()
 
     def closeEvent(self, event):
-        """離開前保存使用者正在編輯的週誌內容與部位的交易筆記/診斷。"""
-        try:
-            if hasattr(self, "journal_note_edit"):
-                self._save_journal_if_dirty()
-        except Exception as exc:
-            QtWidgets.QMessageBox.warning(
-                self,
-                "週誌尚未儲存",
-                f"交易週誌儲存失敗：{exc}\n\n請先處理問題後再關閉程式。",
-            )
-            event.ignore()
-            return
+        """離開前保存部位的交易筆記/診斷。"""
         try:
             if hasattr(self, "position_notes_edit"):
                 self._save_position_detail_if_dirty()

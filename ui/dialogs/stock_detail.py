@@ -13,9 +13,10 @@ from tradingnote_finmind import (
 )
 from tradingnote_history import _change_pct
 from tradingnote_technical import load_local_technical
+from tradingnote_tradejournal import list_executions_for_symbol
 
 from ui import app_paths
-from ui.badges import _chip_momentum_badges, _populate_badge_row, _stock_trend_badges
+from ui.badges import _chip_momentum_badges, _populate_badge_row, _render_theme_badges, _stock_trend_badges
 from ui.charts.detail import (
     DetailChartPanel,
     TechnicalAnalysisWidget,
@@ -61,6 +62,11 @@ class StockDetailDialog(DialogBase):
         market_label.setProperty("muted", True)
         identity_layout.addWidget(title)
         identity_layout.addWidget(market_label)
+        theme_row = QtWidgets.QHBoxLayout()
+        theme_row.setSpacing(6)
+        theme_names = (getattr(parent, "_ticker_theme_map", {}) or {}).get(ticker)
+        _render_theme_badges(theme_row, theme_names)
+        identity_layout.addLayout(theme_row)
         hero_layout.addLayout(identity_layout)
         hero_layout.addStretch(1)
         price = getattr(parent, "snapshot", {}).get(ticker)
@@ -203,6 +209,8 @@ class StockDetailDialog(DialogBase):
         self.local_technical_widget.setVisible(False)
 
         self.full_detail_panel = DetailChartPanel()
+        # 只查一次（本地 SQLite，不是 FinMind 額度），「歷史股價」分頁疊加用。
+        self._trade_executions = list_executions_for_symbol(app_paths.HISTORY_DB_PATH, self.ticker)
 
         insert_at = self._layout.indexOf(self.full_detail_button) + 1
         self._layout.insertWidget(insert_at, _detail_summary_scroll(self.full_detail_label))
@@ -228,7 +236,7 @@ class StockDetailDialog(DialogBase):
         if cached is not None:
             note = f"（上次查詢：{_format_fetched_at(cached['fetched_at'])}，背景更新中...）"
             _render_detail_summary(self.full_detail_label, header, cached, note)
-            self.full_detail_panel.set_data(cached)
+            self.full_detail_panel.set_data(cached, executions=self._trade_executions)
         else:
             self.full_detail_label.setText(f"{header}\n\nFinMind 查詢中...")
             self.full_detail_panel.clear()
@@ -249,7 +257,7 @@ class StockDetailDialog(DialogBase):
         self.full_detail_button.setEnabled(True)
         self.full_detail_button.setText("重新整理完整籌碼面資訊")
         _render_detail_summary(self.full_detail_label, header, data)
-        self.full_detail_panel.set_data(data)
+        self.full_detail_panel.set_data(data, executions=self._trade_executions)
         self._notify_finmind_call()
 
     def _on_full_detail_error(self, header, message, cached):
@@ -263,7 +271,7 @@ class StockDetailDialog(DialogBase):
                 f"{_format_fetched_at(cached['fetched_at'])}）"
             )
             _render_detail_summary(self.full_detail_label, header, cached, note)
-            self.full_detail_panel.set_data(cached)
+            self.full_detail_panel.set_data(cached, executions=self._trade_executions)
         else:
             self.full_detail_button.setText("顯示完整籌碼面資訊（同部位紀錄）")
             self.full_detail_label.setText(
