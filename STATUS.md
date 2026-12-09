@@ -1,6 +1,18 @@
 # tradingnote 現況（STATUS.md）
 
-## 必讀簡介（2026-11-29）
+## 必讀簡介（2026-12-09）
+- **Claude（2026-12-09，新增下單歷史匯入腳本，未 commit）**：新增 `scripts/import_order_history.py`，
+  把券商成交回報匯出檔（Big5 編碼的 HTML 表格，副檔名 `.xls`）解析、依「平倉才算一筆交易」分組，
+  匯入既有的交易日誌（`tradingnote_tradejournal` 的 trades／trade_executions）。自動排除「賣出股數
+  大於檔案裡買進股數」的代號（代表倉位部分建立於資料範圍之前，進場價不詳，不猜測）。已用使用者
+  真實的兩份 2026 年成交回報（`data/260101-0630.xls`／`data/260701-1209.xls`，**不在 git 裡**，
+  `data/` 整個被 `.gitignore`）實際跑過：51 筆成交→排除台達電(2308) 5 筆→分組成 8 筆交易（7 筆平倉、
+  1 筆未平倉），已寫進使用者的正式 `data/history.db`（匯入前備份過），數字跟手動驗算（含一次用
+  `_recalculate_rollup` 加權平均成本法重算）對得上。**未做**：沒有自動去重，同一份檔案跑兩次會重複
+  寫入，使用上要注意；沒有寫自動化測試（這支是一次性/偶爾用的匯入工具，不是常駐功能，手動驗證過
+  即可，詳見 CHANGELOG 2026-12-09）。
+
+## 前一輪（2026-11-29）
 - **Claude（2026-11-29，修資金流向泡泡圖縮放會自動彈回，未 commit）**：`ui/charts/flow_chart.py` 的
   `populate_flow_chart` 收尾原本無條件呼叫 `chart.enableAutoRange()`；但 `tradingnote_gui.py` 的
   `_flow_revision_timer` 每秒偵測資料修訂號變化就會整張重畫（`_refresh_flow_on_revision` →
