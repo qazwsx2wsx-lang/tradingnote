@@ -12,7 +12,6 @@ class AppPaths:
 
     root: Path
     data_dir: Path
-    positions: Path
     price_cache: Path
     futures_cache: Path
     futures_large_traders_cache: Path
@@ -60,7 +59,6 @@ def get_app_paths(root=None):
     return AppPaths(
         root=root_path,
         data_dir=data_dir,
-        positions=data_dir / "positions.json",
         price_cache=data_dir / "price_cache.json",
         futures_cache=data_dir / "futures_cache.json",
         futures_large_traders_cache=data_dir / "futures_large_traders_cache.json",

@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""tradingnote 核心模組 - 部位紀錄、台股價格查詢、損益分析（不依賴任何介面）"""
+"""tradingnote 核心模組 - 台股價格查詢與市場快取（不依賴任何介面）"""
 
 import json
-import re
-import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -20,8 +18,6 @@ CACHE_TTL_SECONDS = 30 * 60
 # 這份資料本來就是一天只更新一次。
 TPEX_VALUATION_CACHE_TTL_SECONDS = 30 * 60
 
-TICKER_RE = re.compile(r"^[0-9A-Za-z]{4,6}$")
-
 DEFAULT_SETTINGS = {
     "auto_check_continuity": True,
     # TWSE 歷史回補要補到幾個交易日為止（見 tradingnote_history.py 的
@@ -29,24 +25,9 @@ DEFAULT_SETTINGS = {
     # 沒有可用的免費歷史回補端點，只能靠每日快照逐日累積。
     "backfill_target_days": 120,
     # FinMind（finmindtrade.com）API token，用於「個股」模組查詢本益比／法人買賣，
-    # 留空仍可打 API 但額度極低、部分資料集查不到。CLI／GUI 共用同一份 settings.json。
+    # 留空仍可打 API 但額度極低、部分資料集查不到。
     "finmind_token": "",
 }
-
-
-@dataclass
-class Position:
-    ticker: str
-    shares: int
-    entry_price: float
-    entry_date: str
-    note: str = ""
-    name: str = ""
-    market: str | None = None
-    id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
-    # 新增或編輯這筆部位的那一天（YYYY-MM-DD），不是股票的交易日。舊資料沒有這個
-    # 欄位時 load_positions 用 dataclass 預設值補空字串，GUI／CLI 顯示成 "-"。
-    updated_at: str = ""
 
 
 @dataclass
@@ -62,15 +43,6 @@ class PriceInfo:
     date: str
     market: str
     trading_value: float | None = None
-
-
-@dataclass
-class PnLResult:
-    current_price: float
-    current_value: float
-    cost_basis: float
-    unrealized_pnl: float
-    pnl_pct: float
 
 
 # ---------- 設定：JSON 持久化 ----------
@@ -89,31 +61,6 @@ def save_settings(path, settings):
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, indent=2)
-
-
-# ---------- 紀錄：部位欄位驗證與清單查找 ----------
-# 部位本身的新增／編輯／刪除已搬到 tradingnote_tradejournal.py（open_position／
-# update_position_plan／cancel_empty_position，寫入 trades 資料表），不再是
-# JSON 檔案；這裡只留下純欄位驗證跟泛用的清單查找，兩邊都還會用到。
-
-def validate_position_input(ticker, shares, entry_price, entry_date):
-    if not TICKER_RE.match(ticker):
-        raise ValueError("股票代號格式不正確（應為 4-6 碼英數字）。")
-    if shares <= 0:
-        raise ValueError("股數必須大於 0。")
-    if entry_price <= 0:
-        raise ValueError("成本價必須大於 0。")
-    try:
-        date.fromisoformat(entry_date)
-    except ValueError:
-        raise ValueError("日期格式不正確（應為 YYYY-MM-DD）。")
-
-
-def find_position(positions, position_id):
-    for pos in positions:
-        if pos.id == position_id or pos.id.startswith(position_id):
-            return pos
-    return None
 
 
 # ---------- 查價：台股 TWSE／TPEX 價格擷取 ----------
@@ -392,23 +339,3 @@ def _twse_all_with_staleness_fallback(
     return twse
 
 
-def lookup_price(ticker, snapshot):
-    return snapshot.get(ticker.strip().upper())
-
-
-# ---------- 分析：損益計算 ----------
-
-def compute_pnl(position, price):
-    if price is None or price.close is None:
-        return None
-    current_value = position.shares * price.close
-    cost_basis = position.shares * position.entry_price
-    unrealized_pnl = current_value - cost_basis
-    pnl_pct = (price.close - position.entry_price) / position.entry_price * 100
-    return PnLResult(
-        current_price=price.close,
-        current_value=current_value,
-        cost_basis=cost_basis,
-        unrealized_pnl=unrealized_pnl,
-        pnl_pct=pnl_pct,
-    )

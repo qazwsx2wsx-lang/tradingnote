@@ -28,7 +28,7 @@ def _patch_gui_name(stack, name, **kwargs):
 class FlowGuiTests(unittest.TestCase):
     setUp = fixtures.FlowConsistencyTests.setUp
     period = fixtures.FlowConsistencyTests.period
-    def test_full_window_five_pages_and_revision_refresh(self):
+    def test_full_window_four_pages_and_revision_refresh(self):
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         with ExitStack() as stack:
             for name, value in vars(app_paths).copy().items():
@@ -36,7 +36,6 @@ class FlowGuiTests(unittest.TestCase):
                     stack.enter_context(patch.object(app_paths, name, self.db.parent / value.name))
             app_paths.HISTORY_DB_PATH = self.db
             _patch_gui_name(stack, 'load_settings', return_value={'auto_check_continuity': False})
-            _patch_gui_name(stack, 'list_open_positions', return_value=[])
             _patch_gui_name(stack, 'build_classification_catalog', return_value=Mock(groups=Mock(return_value={'測試族群': {'1111'}}), revision='test', value_chain_scopes=[]))
             _patch_gui_name(stack, 'get_industry_map', return_value={'1111':'測試族群'})
             _patch_gui_name(stack, 'get_industry_directory', return_value={'1111':{'name':'測試', 'market':'TWSE','industry':'測試族群'}})
@@ -45,10 +44,10 @@ class FlowGuiTests(unittest.TestCase):
             window = gui.TradingNoteWindow(self.snapshot, None)
             try:
                 window.show()
-                self.assertEqual(window.page_stack.count(), 5)
+                self.assertEqual(window.page_stack.count(), 4)
                 self.assertIs(window.institutional_flow_tab.parentWidget().parentWidget(),
                               window.flow_section_stack)
-                for index in range(5):
+                for index in range(4):
                     window._set_main_page(index)
                     app.processEvents()
                     self.assertEqual(window.page_stack.currentIndex(), index)

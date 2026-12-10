@@ -6,6 +6,101 @@ Append-only 的歷史變更記錄，新的加在最上面（跟以前 HANDOFF.md
 
 ---
 
+## 2026-12-10（中午）刪除「部位紀錄」分頁與底下整個交易／部位資料層
+
+**動機**：user 說「刪掉部位紀錄\n思考如何有K線能顯示」，覺得整個 app 有點雜亂。確認過
+user 的意思是真的刪掉「部位紀錄」這個分頁／功能（不是只清資料），而且底下的交易／部位資料
+層（`tradingnote_tradejournal.py`、CLI `tradingnote.py`、上一輪才新增的下單匯入腳本）要
+一起清掉，不只是拔掉 GUI 分頁。
+
+**改法**：先用 subagent 調查依賴關係，確認三件事：
+1. `ui/tabs/positions_tab.py` 這個 UI 檔案本身乾淨可刪，沒有其他地方 reach 進它的內部，只有
+   `tradingnote_gui.py` 的掛載碼（import／mixin／`_page_specs`／`_build_positions_tab()`／
+   `refresh_table()` 呼叫）要拔掉。
+2. 底下的 `trades`／`trade_executions` 資料層（`tradingnote_tradejournal.py`）被三個地方
+   共用：CLI `tradingnote.py`（整支程式的功能就是「部位紀錄的終端機版」，`list`/`add`/`buy`/
+   `sell`/`edit`/`remove` 幾個指令全部是部位操作，`price`/`flow`/`refresh`/`backfill` 幾個
+   輔助指令沒了部位功能也不成立，所以整支 CLI 一起刪而不是只刪部位相關指令）、
+   `scripts/import_order_history.py`（上一輪新增的下單匯入腳本，直接寫 `trades`）、
+   `ui/dialogs/stock_detail.py`（「個股查詢」詳細視窗的歷史股價圖會疊加使用者自己的買賣點，
+   資料來源是 `tradingnote_tradejournal.list_executions_for_symbol`）。
+3. K線（candlestick）功能目前完全不存在（`pyqtgraph` 沒有內建 candlestick item，程式裡也沒有
+   任何相關字樣），而且本地 `daily_prices` 表只存收盤價，沒有 OHLC；但 FinMind 技術指標路徑
+   （`tradingnote_finmind.fetch_technical_history` → `tradingnote_technical.build_price_history`）
+   其實已經帶著完整 OHLCV，只是「歷史股價」圖目前只畫收盤價線，沒有用到 open/high/low。
+
+刪除清單：
+- `ui/tabs/positions_tab.py`、`ui/dialogs/positions.py`、
+  `ui/dialogs/legacy_position_migration.py`
+- `tradingnote_tradejournal.py`、`tradingnote_legacy_positions.py`
+- `tradingnote.py`（CLI，整支刪除）
+- `scripts/import_order_history.py`
+- 對應測試：`test_tradingnote_positions_gui.py`／`test_tradingnote_tradejournal.py`／
+  `test_tradingnote_cli.py`／`test_tradingnote_legacy_positions.py`
+
+連帶清理：
+- `tradingnote_core.py`：拿掉 `Position`／`PnLResult`／`compute_pnl()`／`find_position()`／
+  `validate_position_input()`／`lookup_price()`（逐一 grep 確認過，這些符號只被剛刪的檔案
+  使用），以及因此變成死碼的 `TICKER_RE`／`uuid`／`field`／`re` import。模組docstring從
+  「部位紀錄、台股價格查詢、損益分析」改成「台股價格查詢與市場快取」。
+- `tradingnote_paths.py`／`ui/app_paths.py`：拿掉沒人再讀寫的 `positions.json`
+  路徑定義（`AppPaths.positions`／`POSITIONS_PATH`）。
+- `ui/charts/detail.py`：移除 `_add_trade_markers()`（把使用者買賣成交疊成箭頭標記畫在歷史
+  股價線上的函式）跟 `_populate_price_chart()`／`DetailChartPanel.set_data()`／
+  `DetailChartPanel._make_chart_build()` 的 `executions` 參數；順手把幾處已經過時的
+  「StockDetailDialog／部位紀錄頁共用」docstring 改成只提 StockDetailDialog。
+- `ui/dialogs/stock_detail.py`：拿掉 `list_executions_for_symbol` import 跟
+  `self._trade_executions`，三處 `full_detail_panel.set_data(..., executions=...)` 呼叫
+  改回不帶 `executions`；按鈕文字「顯示完整籌碼面資訊（同部位紀錄）」改成「顯示完整籌碼面
+  資訊」，幾處提到「同部位紀錄頁」的註解一併更新。
+- `tradingnote_gui.py`：拿掉 `PositionsTabMixin` 繼承／import，`self.positions`／
+  `self.positions_tab`／`self._total_pnl`、`_build_positions_tab()`／`refresh_table()`
+  呼叫、狀態列的「總損益」欄位；`closeEvent()` 整個覆寫只剩「儲存部位筆記」這一件事，
+  拿掉後直接刪掉整個覆寫、回去用 `QMainWindow` 預設行為；`main()` 裡「偵測舊版
+  `positions.json` 跳搬遷視窗」那段流程整個移除。分頁數從 5 個變成 4 個（資金流向／個股
+  查詢／期貨行情／設定）。
+- `tradingnote_tasks.py`：一處提到 `tradingnote_tradejournal.record_execution` 的註解
+  改寫，不再舉已刪除的函式當例子。
+
+使用者在 `data/history.db` 裡實際的 `strategies`／`tags`／`trades`／`trade_executions`／
+`trade_tags`／`trade_analytics` 六張表**沒有刪**，只是程式碼不再讀寫——這是使用者的真實
+財務資料，刪程式碼不等於刪資料，之後如果想找回來，資料還在。
+
+README.md／ARCHITECTURE.md／STATUS.md 的檔案結構、分頁說明、已知缺口等「現況描述」段落
+（不是歷史記錄）也同步重寫，不是只在最上面加一條新記錄；CHANGELOG.md 之前的歷史條目
+（例如 2026-10-24「部位紀錄與交易紀錄合併」）維持原樣不動，純歷史記錄本來就會跟現在的
+程式碼不一致，這是正常的。
+
+**驗證**：
+- `find . -name "*.py" | xargs -n1 python3.12 -m py_compile` 全部通過。
+- `grep` 整個 repo 確認沒有任何程式碼（`.py`）還 import 或呼叫已刪除的模組／符號
+  （`tradingnote_tradejournal`／`tradingnote_legacy_positions`／`PositionsTabMixin`／
+  `list_executions_for_symbol`／`Position`／`compute_pnl`／`find_position`／
+  `validate_position_input`／`lookup_price`），只有 CHANGELOG／STATUS／ARCHITECTURE 的
+  歷史與現況說明文字還提到（預期之中）。
+- `git stash` 回到改動前的狀態重跑 `test_tradingnote_flow_gui`，確認
+  `window.flow_list.topLevelItem(0)` 是 `None` 導致的那個失敗在改動前就已經存在、
+  跟這次刪除無關（`git stash pop` 復原後再繼續）。
+- `python -m unittest discover -p "test_*.py"`：213 項測試（改動前 255 項，少掉的是
+  4 個整個被刪除的測試檔；`test_tradingnote_flow_gui.py` 的
+  `test_full_window_five_pages_and_revision_refresh` 改名為
+  `test_full_window_four_pages_and_revision_refresh`，`page_stack.count()` 斷言
+  從 5 改成 4），結果跟改動前同一項測試失敗，沒有新增任何迴歸。
+
+**未做**／**沒有**：
+- 沒有實機開真正的視窗（有畫面的那種，不是 `QT_QPA_PLATFORM=offscreen`）點開「個股查詢」
+  詳細視窗，用眼睛確認拿掉買賣點疊圖後「歷史股價」分頁畫面正常、沒有留下視覺上的空隙或
+  錯位。
+- K 線（candlestick）圖這次**完全沒做**，使用者原話是「思考如何有K線能顯示」，這次只做到
+  調查可行性（OHLC 資料其實已經有、只是沒畫；沒有現成的 candlestick 元件、`pyqtgraph`
+  也沒內建，需要自己刻一個），實際要不要做、怎麼做、放在哪個分頁，等使用者回應後再動手。
+  候選位置是 `ui/charts/detail.py` 的 `_populate_price_chart()`／`DetailChartPanel`（個股
+  查詢的 `StockDetailDialog` 用的那組圖表面板），因為它是「部位紀錄」刪除後唯一還保留、
+  已經拿到完整 `price_history`（含 open/high/low/close/volume）的圖表入口。
+- 這輪的改動尚未 commit，也還沒問使用者要不要 commit。
+
+---
+
 ## 2026-12-10（上午）用財報狗核對並擴充 AI機櫃／AI電源／低軌衛星
 
 **動機**：user 丟了 https://statementdog.com/market-trend 連結，說「慘考這個」（參考這個）。

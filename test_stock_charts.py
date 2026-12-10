@@ -150,7 +150,7 @@ class LazyTabBuilderTests(unittest.TestCase):
 
 
 class DetailChartPanelTests(unittest.TestCase):
-    """圖表架構統整第三階段：StockDetailDialog／部位紀錄頁共用的
+    """圖表架構統整第三階段：StockDetailDialog 用的
     DetailChartPanel（8 張明細圖＋技術分析＋雙資料比較，10 分頁延遲建立）。"""
 
     @classmethod

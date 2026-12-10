@@ -1,6 +1,52 @@
 # tradingnote 現況（STATUS.md）
 
-## 必讀簡介（2026-12-10，上午）
+## 必讀簡介（2026-12-10，中午）
+- **Claude（2026-12-10，刪除「部位紀錄」分頁＋底下整個交易／部位資料層，未 commit，
+  在獨立分支 `remove-positions-tab`〔從 `remove-weekly-journal` 分出，因為「交易週誌」
+  已經在那個分支移除，不用再處理它跟部位資料的耦合〕）**：user 說「刪掉部位紀錄\n思考如何有
+  K線能顯示」。先用一個 subagent 調查過依賴關係跟現有 OHLC 資料／圖表庫，確認：(a) UI 分頁
+  本身乾淨可刪；(b) 底下的 `trades`／`trade_executions` 資料層被 CLI（`tradingnote.py`，
+  整支程式的功能就是部位紀錄的終端機版）、`scripts/import_order_history.py`（上一輪新增的
+  下單匯入腳本）、`ui/dialogs/stock_detail.py`（「個股查詢」詳細視窗的歷史股價圖會疊加使用者
+  自己的買賣點）共用；(c) 目前只有收盤價，沒有存 OHLC（open/high/low），但 FinMind 技術指標
+  路徑（`tradingnote_finmind.fetch_technical_history`）其實已經有完整 OHLCV、只是沒存進
+  `daily_prices`，K線功能技術上可做、只是還沒做。跟 user 確認兩次：(1) 是刪分頁本身，不是只清
+  資料；(2) 連底下整個資料層（CLI／匯入腳本）一起刪，不只刪 UI。
+
+  **刪除範圍**：`ui/tabs/positions_tab.py`、`ui/dialogs/positions.py`、
+  `ui/dialogs/legacy_position_migration.py`、`tradingnote_tradejournal.py`、
+  `tradingnote_legacy_positions.py`、`tradingnote.py`（CLI，整支刪除——它唯一的功能就是
+  部位紀錄的終端機版，`price`/`flow`/`refresh`/`backfill` 幾個輔助指令沒了部位功能也不成立）、
+  `scripts/import_order_history.py`，連同 4 個對應測試檔
+  （`test_tradingnote_positions_gui.py`／`test_tradingnote_tradejournal.py`／
+  `test_tradingnote_cli.py`／`test_tradingnote_legacy_positions.py`）。`tradingnote_core.py`
+  拿掉 `Position`／`PnLResult`／`compute_pnl`／`find_position`／`validate_position_input`／
+  `lookup_price`（全部只有被剛刪的檔案用，確認過沒有其他呼叫端）跟已不用的 `TICKER_RE`／
+  `uuid`／`field`／`re` import；`tradingnote_paths.py`／`ui/app_paths.py` 拿掉沒人在讀寫的
+  `positions.json` 路徑定義。`ui/charts/detail.py`／`ui/dialogs/stock_detail.py`：移除
+  `_add_trade_markers`（歷史股價圖疊加自己買賣點的功能，資料來源 `list_executions_for_symbol`
+  沒了）跟 `DetailChartPanel.set_data()`／`_populate_price_chart()` 的 `executions` 參數；
+  `StockDetailDialog` 的按鈕文字跟幾處註解也拿掉「同部位紀錄」等過時描述。
+  `tradingnote_gui.py`：拿掉 `PositionsTabMixin`、`self.positions`／`self.positions_tab`／
+  `self._total_pnl`、`_build_positions_tab()`／`refresh_table()` 呼叫、狀態列「總損益」欄位、
+  `closeEvent`（整個覆寫只剩儲存部位筆記的邏輯，沒了就不需要覆寫，用 `QMainWindow` 預設行為）、
+  `main()` 裡的舊版 `positions.json` 一次性搬遷流程。分頁從 5 個變 4 個（資金流向／個股查詢／
+  期貨行情／設定）。使用者在 `data/history.db` 裡實際的 `strategies`／`tags`／`trades`／
+  `trade_executions`／`trade_tags`／`trade_analytics` 表**沒有刪**，只是程式碼不再讀寫——
+  這是使用者的真實資料，刪程式碼不等於刪資料。
+
+  **驗證**：`find . -name "*.py" | xargs py_compile` 全部通過；`git stash` 回到改動前重跑
+  `test_tradingnote_flow_gui`，確認那個「`flow_list.topLevelItem(0)` 是 `None`」的失敗在改動
+  前就存在、不是這次造成的；`python -m unittest discover` 全套 213 項測試（255→213，少的是
+  刪掉的 4 個測試檔），跟改動前同一項失敗（已改名為
+  `test_full_window_four_pages_and_revision_refresh`，`page_stack.count()` 斷言改成 4）。
+  README.md／ARCHITECTURE.md／STATUS.md 的「檔案結構」「GUI 現況」「已知缺口」等現況描述段落
+  都同步更新，不只是加一條歷史記錄。**未做**：沒有實機開真正的視窗點過「個股查詢」詳細視窗，
+  確認拿掉買賣點疊圖後畫面正常；K 線圖（候選位置：`ui/charts/detail.py` 的
+  `_populate_price_chart`／`DetailChartPanel`，見下方 K 線設計建議）這次**完全沒做**，只是
+  調查過可行性，等 user 回應要不要做、怎麼做。尚未詢問是否要 commit 這輪改動。
+
+## 前一輪（2026-12-10，上午）
 - **Claude（2026-12-10，用財報狗「市場熱門族群和概念股」頁面核對並擴充 AI機櫃／AI電源／
   低軌衛星，未 commit）**：user 丟了 https://statementdog.com/market-trend 連結說
   「慘考這個」（參考這個）。用內建瀏覽器開進去，搜尋並點開「AI機櫃整合」（tags/62046）、
@@ -371,14 +417,14 @@ git log --oneline -10
 ```
 
 ## 這是什麼
-台股部位紀錄＋產業資金流向＋個股基本面查詢＋期貨盤後行情的桌面程式（PySide6 + pyqtgraph），採「核心邏輯與介面分離」原則：核心模組不依賴任何 UI，CLI 與 GUI 各自 import。位置：`/Users/zhengyufan/Claude/tradingnote`（Windows 環境下路徑不同，以實際 clone 路徑為準），跟同層 `trade-journal` 完全無關、無資料共用。remote `origin` → `https://github.com/qazwsx2wsx-lang/tradingnote.git`。
+台股產業資金流向＋個股基本面查詢＋期貨盤後行情的桌面程式（PySide6 + pyqtgraph），採「核心邏輯與介面分離」原則：核心模組不依賴任何 UI，GUI import 核心模組。位置：`/Users/zhengyufan/Claude/tradingnote`（Windows 環境下路徑不同，以實際 clone 路徑為準），跟同層 `trade-journal` 完全無關、無資料共用。remote `origin` → `https://github.com/qazwsx2wsx-lang/tradingnote.git`。
 
 架構層級的設計決策（模組邊界、依賴方向、資料流、SQLite schema 慣例）看 `ARCHITECTURE.md`（2026-09-15 已重寫，跟現在的模組結構一致）；發現兩者跟程式碼實際行為衝突時，以程式碼實際行為為準。
 
 ## 檔案結構
 ```
 tradingnote/
-├── tradingnote_core.py         # 核心：部位模型、JSON 持久化、TWSE/TPEX 查價、損益計算、settings.json
+├── tradingnote_core.py         # 核心：JSON 持久化、TWSE/TPEX 查價、settings.json
 ├── tradingnote_history.py      # 核心：股票歷史 SQLite、產業分類、產業資金流向分析、個股量比異常清單
 ├── tradingnote_flow.py         # 核心：資金流向期間模型、儀表板結果集合、統一分析服務與快取
 ├── tradingnote_institutional.py # 核心：TWSE/TPEx 全市場三大法人買賣超與族群聚合（「法人方向」用）
@@ -386,9 +432,6 @@ tradingnote/
 ├── sector_overrides.json        # 「法人資金流去哪？」類股覆寫（人工維護）
 ├── scripts/                     # backfill.py／fetch_daily.py／recompute.py／launchd 範本
 ├── tradingnote_technical.py    # 核心：由共用 OHLCV 計算 24 類技術指標（MA/EMA/KD/MACD/RSI/...）
-├── tradingnote_tradejournal.py # 核心：部位／交易（策略／標籤／逐筆成交／復盤診斷），2026-10-24 新增；2026-10-24 再改：
-│                                 #   部位＝目前 OPEN 的交易，trades 取代 positions.json 成為唯一資料來源
-├── tradingnote_legacy_positions.py # 核心：舊版 positions.json 一次性搬遷用（讀取＋改名 .bak），之後可整個刪除
 ├── tradingnote_finmind.py      # 核心：FinMind API（本益比/殖利率/三大法人/融資融券等），僅 GUI 使用
 ├── tradingnote_concepts.py     # 核心：概念股分類（讀 concepts.json，人工維護、非 API 資料）
 ├── concepts.json                # 人工維護的概念股清單，跟 trade-journal/themes.json 無關、不共用
@@ -396,7 +439,7 @@ tradingnote/
 ├── tradingnote_http.py         # 核心：共用 HTTP／數值解析工具
 ├── tradingnote_cache.py        # 核心：共用檔案／記憶體 TTL 快取工具（含 fetch_with_file_cache）
 ├── tradingnote_api_config.py   # 核心：集中 TWSE/TPEx/FinMind/TAIFEX 端點網址（2026-09-15 新增）
-├── tradingnote_paths.py        # 核心：CLI／GUI 共用的檔案路徑（AppPaths／APP_PATHS）
+├── tradingnote_paths.py        # 核心：GUI 共用的檔案路徑（AppPaths／APP_PATHS）
 ├── tradingnote_tasks.py        # 核心：GUI 背景執行緒任務共用 helper
 ├── tools/                       # 開發／維護用獨立腳本（不屬於 app 本體）
 │   ├── refresh_concepts.py      # 從官方資料重建 concepts.json
@@ -404,12 +447,11 @@ tradingnote/
 │   ├── bench_chart_loading.py   # 圖表建立效能基準
 │   └── claude.bat               # Windows：在專案根目錄開 Claude Code
 ├── docs/                        # CONCEPT.MD（自動產生）、GEMINI.md（FinMind API 參考）
-├── tradingnote.py               # CLI（無「個股」「期貨」模組對應指令）
 ├── tradingnote_gui.py           # GUI 進入點：TradingNoteWindow 外殼（導覽／頁面堆疊／狀態列）＋ main()
 ├── ui/                           # GUI design system + reusable components（2026-09-15 新增，進行中）
 │   ├── pages/institutional_flow_page.py # 「法人資金流去哪？」頁（2026-09-26）
-│   ├── tabs/                    # 其餘五個分頁的 TradingNoteWindow mixin（flow／stocks／positions／futures／settings）
-│   ├── dialogs/                 # progress／positions／legacy_position_migration／stock_detail／futures／trading_date 對話框
+│   ├── tabs/                    # 其餘四個分頁的 TradingNoteWindow mixin（flow／stocks／futures／settings）
+│   ├── dialogs/                 # progress／stock_detail／futures／trading_date 對話框
 │   ├── charts/                  # flow_chart.py（泡泡圖、法人方向圖）、detail.py（個股 8 張籌碼圖＋技術分析＋DetailChartPanel）
 │   ├── stock_charts.py          # StockChart／ComparisonWidget／LazyTabBuilder 圖表基礎元件
 │   ├── app_paths.py             # GUI 用的 data/ 檔案路徑（以 app_paths.X 存取，測試從這裡覆寫）
@@ -425,23 +467,23 @@ tradingnote/
 │       └── insight_card.py      # InsightCard(headline, detail, tone)：rule-based 數據轉敘述
 ├── ARCHITECTURE.md               # 本專案架構文件（模組邊界／依賴方向／資料流，2026-09-15 重寫）
 └── data/                         # 執行時自動建立，git 已忽略（.gitignore）
-    ├── positions.json.bak        # 舊版部位資料，一次性搬遷成功後的備份（搬遷前叫 positions.json）
     ├── price_cache.json          # 全市場收盤價快取（30分鐘 TTL）
     ├── settings.json             # auto_check_continuity、finmind_token、backfill_target_days 等本機設定
-    └── history.db                # SQLite：股票歷史價格／產業分類／估值／部位與交易紀錄 + 期貨大額交易人歷史
+    └── history.db                # SQLite：股票歷史價格／產業分類／估值 + 期貨大額交易人歷史
+                                   #（2026-12-10 起 strategies／tags／trades／trade_executions／
+                                   # trade_tags／trade_analytics 等舊「部位紀錄」表仍實際存在於既有
+                                   # 使用者的 history.db 裡，但程式碼已不再讀寫，純歷史殘留）
 ```
 
-## GUI 現況：五個分頁（左側導覽列，2026-09-14 由上方分頁改版；2026-10-13「法人資金流去哪？」併進資金流向；2026-10-24 部位紀錄與交易紀錄合併；2026-12-09 刪除交易週誌分頁）
+## GUI 現況：四個分頁（左側導覽列，2026-09-14 由上方分頁改版；2026-10-13「法人資金流去哪？」併進資金流向；2026-12-09 刪除交易週誌分頁；2026-12-10 刪除部位紀錄分頁與底下整個交易／部位資料層）
 1. **資金流向分析**（預設頁）：pyqtgraph 泡泡圖，2026-09-16 改版——**泡泡填色＝所屬分類**（`_category_color()`，依名稱雜湊決定色相，同一分類永遠同一顏色，跟下方清單「分類」欄的色塊 icon 對照一致）、**外框顏色＝方向**（原本整顆泡泡只有紅/綠/灰三色代表當日量價方向，現在改成外框加粗表達，填色跟方向分開兩個視覺通道）。`ScatterPlotItem` 加 `antialias=False`（只針對這個 widget，不動全域抗鋸齒設定）修正 hover 時的卡頓。可觸控板/滾輪縮放平移，點擊泡泡看該產業前十大成分股；工具列「泡泡圖模式」三選一：「動能」（X＝N日累積漲跌%、Y＝量比）／「估值」（X＝最新一筆 PER/PBR 加權中位數、Y＝近5日均額÷近20日均額）／**「主力同步買超」**（新增，X＝三大法人方向一致性分數 -3～+3、Y＝三大法人合計買賣超金額億元，外框依一致性分數而非當日漲跌決定；資料僅反映最新一筆三大法人快照，不受「流向區間」影響，見下方已知缺口）。三種模式都有四象限淡色底與 hover 解讀。下方按分類切換：資金動向清單（「分類」欄已加色塊 icon）、產業熱度排行、個股資金流入前50、個股量比異常清單。另有「法人方向」子頁：從 TWSE T86、TPEx `tpex_3insti_daily_trading` 取得全市場真實淨買賣股數，依族群聚合後以三張左右發散圖顯示外資／投信／自營商（真實買賣超，淨額為股數×收盤價估算，跟新的「主力同步買超」泡泡模式共用同一份 `dashboard.institutional_flow`）。日期選擇一律用日曆式起始日期選擇器，沒有歷史資料的日期反白不能選，結束日固定今天／最新資料。
 2. **法人資金流去哪？**（2026-09-26 新增；2026-10-13 起不再是獨立分頁，是「資金流向」頁「顯示分類」裡的一個按鈕，`ui/pages/institutional_flow_page.py`）：讀 `tradingnote_institutional_history` 預先算好的表。上方盤後結論（一句摘要＋外資／投信／自營商／合計四張 StatCard，金額採交易所公布值）；下方四個分類按鈕切換：法人資金流向泡泡圖（X＝近 5 日、Y＝加速流入、大小可切成交金額／近 20 日絕對值，可展開「過去 30 天」）、今日法人買賣榜、近 5 日土洋操作、可排序熱力圖；右側「法人」切換合計／外資／投信／自營。點泡泡或熱力圖列開 `SectorDetailDialog`（30 日柱狀＋累計線、成分股表）。資料日期下拉只列有資料的交易日；「更新法人資料」背景跑 `ih.backfill()`。
-3. **部位紀錄**（2026-10-24 大改：跟原本獨立的「交易紀錄」分頁合併——部位＝目前 OPEN 的交易，`trades` 資料表取代 `positions.json` 成為唯一資料來源，見 `tradingnote_tradejournal.py`）：`QTableWidget`（族群／概念股／策略／狀態欄位），工具列「新增部位」（開新交易＋立刻記一筆對應成交，等同舊版「新增」）／「新增成交」（加碼或減碼，股數歸零自動收盤）／「編輯設定」（只改策略／停損／停利／風險金額，股數與均價開倉後不可直接改）／「收盤」／「取消交易」（僅限尚無成交記錄者）／「查價」，另有「顯示歷史（已收盤／已取消）」勾選框。工具列下方（**2026-12-09 新增**）有一行「整體績效」統計（勝率／賺賠比／淨利集中度，見 `tradingnote_tradejournal.compute_performance_stats`），不受「顯示歷史」勾選框影響、永遠看全部已平倉交易。下方詳細面板分兩個子分頁：「籌碼/技術」是原本選取部位時背景查 FinMind 的 8 張趨勢圖（歷史股價／三大法人／法人分別／融資融券／VPT／MFI／借券賣出餘額／借券成交，跟「個股」頁 `StockDetailDialog` 共用；**2026-12-09 新增**：「歷史股價」圖疊加這個代號自己的買賣點，紅色向上箭頭＝買進、綠色向下箭頭＝賣出，見 `tradingnote_tradejournal.list_executions_for_symbol`）；「交易設定與日誌」是逐筆成交明細、標籤（EMOTION／EXECUTION／MARKET_CONDITION 三類勾選式 chip，可即時新增）、交易筆記＋執行評分（1-5）＋復盤診斷 MAE/MFE/R 值（目前手動輸入，沒有自動從價格歷史計算的引擎），筆記/評分/診斷採 dirty-flag 自動保存。概念股清單來自 `concepts.json`（人工維護，見 `tradingnote_concepts.py`）。首次啟動如偵測到舊版 `positions.json`，會先跳出一次性搬遷視窗逐筆請使用者補填停損價（`ui/dialogs/legacy_position_migration.py`），成功後改名為 `.bak`；CLI（`tradingnote.py`）也改走同一份 `trades` 資料，指令集相應調整（新增 `buy`/`sell`，`add` 多一個必填停損價參數，`edit` 改成只改停損價／備註，`remove` 僅限尚無成交記錄的部位）。
-4. **個股**：`QTreeWidget` 依產業族群列出全市場約1700檔股票，選取項目即時顯示右側摘要卡（含趨勢/動能/量能徽章），雙擊叫 FinMind API 查本益比/殖利率/股價淨值比/三大法人（`StockDetailDialog`，同樣有趨勢徽章）。彈窗「顯示完整籌碼面資訊」按鈕點下去才查跟部位紀錄頁相同的詳細資料＋分頁（歷史股價／三大法人／法人分別／融資融券／VPT／MFI／借券賣出餘額／借券成交／技術分析，共 8 張圖，歷史股價圖同樣疊加自己的買賣點——見上方第 3 點），技術分析可切換 KD／MACD／均線／RSI 等 24 類指標（純本地 SQLite 計算，不額外呼叫 API）。
-5. **期貨**：預設列出 TAIFEX 全部期貨商品盤後行情，搜尋框輸入才篩選。「標的」欄對照股票期貨標的、大額前10買/賣/淨/買佔比摘要欄；點選某列看完整大額未沖銷部位明細＋趨勢圖，雙擊開大彈窗。大額歷史由背景自動回補（綁定「設定」頁回補天數）。細節較多，見 `CHANGELOG.md` 2026-08-14 那幾則。
-6. **設定**：自動檢測開關、回補天數（TWSE／TPEX／期貨大額交易人歷史共用）、回補按鈕。**沒有 FinMind API Token 輸入欄**（見下方「已知缺口」）。
+3. **個股**：`QTreeWidget` 依產業族群列出全市場約1700檔股票，選取項目即時顯示右側摘要卡（含趨勢/動能/量能徽章），雙擊叫 FinMind API 查本益比/殖利率/股價淨值比/三大法人（`StockDetailDialog`，同樣有趨勢徽章）。彈窗「顯示完整籌碼面資訊」按鈕點下去才查詳細資料＋分頁（歷史股價／三大法人／法人分別／融資融券／VPT／MFI／借券賣出餘額／借券成交／技術分析，共 8 張圖；**2026-12-10**：歷史股價圖原本會疊加使用者自己的買賣點，隨「部位紀錄」分頁與底下交易資料層一起移除），技術分析可切換 KD／MACD／均線／RSI 等 24 類指標（純本地 SQLite 計算，不額外呼叫 API）。
+4. **期貨**：預設列出 TAIFEX 全部期貨商品盤後行情，搜尋框輸入才篩選。「標的」欄對照股票期貨標的、大額前10買/賣/淨/買佔比摘要欄；點選某列看完整大額未沖銷部位明細＋趨勢圖，雙擊開大彈窗。大額歷史由背景自動回補（綁定「設定」頁回補天數）。細節較多，見 `CHANGELOG.md` 2026-08-14 那幾則。
+5. **設定**：自動檢測開關、回補天數（TWSE／TPEX／期貨大額交易人歷史共用）、回補按鈕。**沒有 FinMind API Token 輸入欄**（見下方「已知缺口」）。
 
 ## 已知缺口
 - **「設定」頁沒有 FinMind API Token 輸入欄**：`finmind_token` 只能手動編輯 `data/settings.json`，且 GUI 裡有處提示文字會叫使用者「請先在『設定』分頁填入 FinMind API Token」——這個欄位不存在，會誤導使用者。
-- **CLI 沒有「個股」「期貨」模組的對應指令**，這兩個目前只有 GUI 在用。
 - **架構層級的技術債**（GUI 對話框樣板碼重複、紅綠上色邏輯重複、SQLite 連線邏輯重複等）：詳見 `ARCHITECTURE.md`「已知架構債務」一節。
 - **泡泡圖大小是「資金比重%」（絕對金額線性換算）**，還不是能凸顯「小市值但爆量」的相對指標；要做的話需要改用量比之類的相對值決定泡泡半徑。
 - **「主力同步買超」泡泡模式只有在流向區間每一天都已回補（`scripts/backfill.py`）時才是區間加總**，否則退回最新一筆快照；GUI 畫面上沒有標示目前用的是哪一種。

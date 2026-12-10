@@ -15,19 +15,15 @@ from tradingnote_core import (
     snapshot_staleness_warnings,
 )
 from tradingnote_flow import FlowAnalysisService
-from tradingnote_legacy_positions import archive_legacy_positions_file, load_legacy_positions
 from tradingnote_single_instance import ensure_single_instance
 from tradingnote_tasks import wait_for_background_tasks
-from tradingnote_tradejournal import list_open_positions, migrate_legacy_position
 
 from ui import app_paths
-from ui.dialogs.legacy_position_migration import LegacyPositionMigrationDialog
 from ui.dialogs.progress import RefreshDialog, StartupProgressDialog
 from ui.format import _format_fetched_at, _snapshot_date
 from ui.pages.institutional_flow_page import InstitutionalFlowPage
 from ui.tabs.flow_tab import FlowTabMixin
 from ui.tabs.futures_tab import FuturesTabMixin
-from ui.tabs.positions_tab import PositionsTabMixin
 from ui.tabs.settings_tab import SettingsTabMixin
 from ui.tabs.stocks_tab import StocksTabMixin
 from ui.theme import CHART_BG, COLOR_TEXT, STYLESHEET
@@ -43,7 +39,6 @@ NEW_DATA_CHECK_INTERVAL_MS = 5 * 60 * 1000
 class TradingNoteWindow(
     FlowTabMixin,
     StocksTabMixin,
-    PositionsTabMixin,
     FuturesTabMixin,
     SettingsTabMixin,
     QtWidgets.QMainWindow,
@@ -65,7 +60,6 @@ class TradingNoteWindow(
         _center_on_screen(self)
 
         self.settings = load_settings(app_paths.SETTINGS_PATH)
-        self.positions = list_open_positions(app_paths.HISTORY_DB_PATH, snapshot=snapshot)
         # 概念目錄在啟動時讀入一次；重建 concepts.json 後需重開程式，
         # 才會讓持股概念標籤與資金流向分類同時更新。
         self._concepts = load_concepts()
@@ -109,7 +103,6 @@ class TradingNoteWindow(
         self.continuity_note = ""
         self.large_traders_note = ""
         self.institutional_note = ""
-        self._total_pnl = None
         self._sync_timer = None
         self._large_traders_sync_timer = None
         self._institutional_sync_task = None
@@ -124,7 +117,6 @@ class TradingNoteWindow(
 
         self.flow_tab = QtWidgets.QWidget()
         self.institutional_flow_tab = InstitutionalFlowPage(app_paths.HISTORY_DB_PATH)
-        self.positions_tab = QtWidgets.QWidget()
         self.stocks_tab = QtWidgets.QWidget()
         self.futures_tab = QtWidgets.QWidget()
         self.settings_tab = QtWidgets.QWidget()
@@ -132,7 +124,6 @@ class TradingNoteWindow(
         # QTabWidget，讓主導覽與頁內切換有清楚的視覺層級。
         self._page_specs = (
             (self.flow_tab, "資金流向", "市場族群、排行與法人方向"),
-            (self.positions_tab, "部位紀錄", "持股損益、交易設定與日誌"),
             (self.stocks_tab, "個股查詢", "全市場股票搜尋與基本資料"),
             (self.futures_tab, "期貨行情", "期貨盤後與大額交易人部位"),
             (self.settings_tab, "設定", "資料同步、回補與本機偏好"),
@@ -209,7 +200,6 @@ class TradingNoteWindow(
         self.main_navigation.setCurrentRow(0)
 
         self._build_flow_tab()
-        self._build_positions_tab()
         self._build_stocks_tab()
         self._build_futures_tab()
         self._build_settings_tab()
@@ -226,7 +216,6 @@ class TradingNoteWindow(
         self.status_bar.addWidget(self.status_bar_label, 1)
         self.setStatusBar(self.status_bar)
 
-        self.refresh_table()
         self.refresh_flow_tab()
         self.refresh_stocks_tab()
         self.refresh_futures_tab()
@@ -360,9 +349,6 @@ class TradingNoteWindow(
             with app_paths.CACHE_PATH.open("r", encoding="utf-8") as f:
                 fetched_at = _json.load(f).get("fetched_at", "")
             cache_note = f"價格更新：{_format_fetched_at(fetched_at)}"
-        total_note = (
-            f"總損益：{self._total_pnl:+,.0f}" if self._total_pnl is not None else "總損益：N/A"
-        )
         error_note = f"　⚠ {self.last_error}" if self.last_error else ""
         staleness_note = f"　⚠ {self.staleness_warning}" if self.staleness_warning else ""
         continuity_note = f"　{self.continuity_note}" if self.continuity_note else ""
@@ -373,7 +359,7 @@ class TradingNoteWindow(
             f"　{self.institutional_note}" if self.institutional_note else ""
         )
         status_text = (
-            f"{cache_note}　{total_note}{error_note}{staleness_note}"
+            f"{cache_note}{error_note}{staleness_note}"
             f"{continuity_note}{large_traders_note}{institutional_note}"
         )
         self.status_bar_label.setText(status_text)
@@ -392,27 +378,12 @@ class TradingNoteWindow(
             self.new_data_banner.setVisible(False)
         else:
             self.last_error = error
-        self.refresh_table()
         self.refresh_flow_tab()
         self.refresh_stocks_tab()
         self.refresh_futures_tab(force_refresh=True)
         self._refresh_data_freshness_label()
         self._refresh_history_status()
 
-    def closeEvent(self, event):
-        """離開前保存部位的交易筆記/診斷。"""
-        try:
-            if hasattr(self, "position_notes_edit"):
-                self._save_position_detail_if_dirty()
-        except Exception as exc:
-            QtWidgets.QMessageBox.warning(
-                self,
-                "部位紀錄尚未儲存",
-                f"部位紀錄儲存失敗：{exc}\n\n請先處理問題後再關閉程式。",
-            )
-            event.ignore()
-            return
-        event.accept()
 
 def main():
     # 2026-09-17：用 PYTHONFAULTHANDLER=1 重現反覆出現的原生層級當機（Fatal
@@ -432,7 +403,7 @@ def main():
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
     # 擋掉同一份資料目錄被兩個 GUI process 同時開啟：兩個 process 都會各自把
-    # positions.json / settings.json 等檔案載進記憶體，誰後存檔誰贏，完全沒有
+    # settings.json 等檔案載進記憶體，誰後存檔誰贏，完全沒有
     # 跨 process 協調——tradingnote_cache.py 的 _file_lock／_atomic_json_write
     # 只防同一個 process 內的執行緒互撞與寫壞檔案，擋不住這個。
     single_instance_server = ensure_single_instance(app_paths.DATA_DIR)
@@ -443,24 +414,6 @@ def main():
             "TradingNote 已經在執行中，請切換到原本開啟的視窗。",
         )
         sys.exit(0)
-
-    # 舊版 positions.json 一次性搬遷：新版把部位併進 trades 資料表，但
-    # trades.initial_stop_loss 是必填欄位，舊部位從來沒有停損價，所以搬遷前
-    # 要先跳出視窗讓使用者逐筆補填（見 ui/dialogs/legacy_position_migration.py）。
-    # 必須在這裡（splash／背景預載開始之前）同步完成，之後的視窗初始化
-    # 才能直接從 trades 讀到正確的部位資料。
-    legacy_positions = load_legacy_positions(app_paths.POSITIONS_PATH)
-    if legacy_positions:
-        def _migrate_legacy_positions(rows):
-            for position, stop_loss in rows:
-                migrate_legacy_position(app_paths.HISTORY_DB_PATH, position, stop_loss)
-            archive_legacy_positions_file(app_paths.POSITIONS_PATH)
-
-        migration_dialog = LegacyPositionMigrationDialog(
-            None, _migrate_legacy_positions, legacy_positions
-        )
-        if migration_dialog.exec() != QtWidgets.QDialog.Accepted:
-            sys.exit(0)
 
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)

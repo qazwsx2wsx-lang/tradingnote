@@ -1,6 +1,6 @@
-"""個股／部位「詳細資訊」區塊：8 張籌碼趨勢圖、技術分析、文字摘要與延遲建立的 DetailChartPanel。
+"""個股「詳細資訊」區塊：8 張籌碼趨勢圖、技術分析、文字摘要與延遲建立的 DetailChartPanel。
 
-StockDetailDialog 與「部位紀錄」頁共用。"""
+StockDetailDialog 使用。"""
 
 import html
 
@@ -11,7 +11,6 @@ from tradingnote_technical import calculate_indicators
 
 from ui.charts.base import (
     apply_chart_theme,
-    bubble_scatter,
     clear_zoom_limits,
     empty_state,
     fit_series,
@@ -66,14 +65,12 @@ def _start_series_chart(chart, dates):
     return list(range(len(dates)))
 
 
-def _populate_price_chart(chart, price_history, executions=()):
+def _populate_price_chart(chart, price_history):
     """歷史股價走勢圖：price_history 是 fetch_stock_price_history() 的回傳格式
     （list of {"date":, "close":, ...}，由舊到新排序），跟其他幾張圖吃的
     {"dates":, "series":/"vpt":/"mfi":} dict 格式不同，這裡直接吃 list。只畫
     收盤價（使用者要的是「歷史股價資訊圖」，不是另外疊漲跌%／成交量，避免跟
-    其他幾張圖一樣的軸混在一起）。點擊查值走 StockChart 共用的虛線＋readout。
-    executions 是這個代號自己的買賣成交（tradingnote_tradejournal
-    .list_executions_for_symbol()），疊加成買賣點，見 _add_trade_markers。"""
+    其他幾張圖一樣的軸混在一起）。點擊查值走 StockChart 共用的虛線＋readout。"""
     chart.clear()
     if not price_history:
         return
@@ -82,40 +79,9 @@ def _populate_price_chart(chart, price_history, executions=()):
     closes = [row["close"] for row in price_history]
     x = _start_series_chart(chart, dates)
     line(chart, x, closes, "收盤價")
-    _add_trade_markers(chart, dates, closes, executions)
     set_axis_label(chart, "left", "收盤價（元）")
     set_title(chart, f"歷史股價｜近 {len(dates)} 個交易日")
     fit_series(chart, x, closes)
-
-
-def _add_trade_markers(chart, dates, closes, executions):
-    """把使用者自己的買賣成交疊在股價線上：買進用紅色向上箭頭、賣出用綠色
-    向下箭頭（跟本專案「紅漲綠跌」同一個方向——買進＝加碼＝紅，賣出＝減碼＝
-    綠），滑鼠移上去會顯示動作／數量／價格／日期。成交日期對不到
-    price_history 範圍內的交易日（通常是該檔股票的日線資料還沒往前回補到
-    那麼早）直接跳過，不猜測要畫在哪裡。"""
-    if not executions:
-        return
-    date_index = {date: i for i, date in enumerate(dates)}
-    spots = []
-    for execution in executions:
-        index = date_index.get(execution.executed_at[:10])
-        if index is None:
-            continue
-        is_buy = execution.action == "BUY"
-        spots.append({
-            "pos": (index, closes[index]),
-            "size": 14,
-            "symbol": "arrow_up" if is_buy else "arrow_down",
-            "brush": pg.mkBrush(COLOR_GAIN if is_buy else COLOR_LOSS),
-            "pen": pg.mkPen(None),
-            "data": {
-                "tip": f"{'買進' if is_buy else '賣出'} {execution.qty:g} 股 @ "
-                       f"{execution.price:g}（{execution.executed_at[:10]}）"
-            },
-        })
-    if spots:
-        chart.addItem(bubble_scatter(spots))
 
 
 def _populate_cumulative_flow_chart(chart, history, title):
@@ -471,9 +437,8 @@ def _render_detail_summary(label, header, data, note=None):
     """畫「個股籌碼面詳細資訊」文字摘要（不含圖表——圖表交給
     `DetailChartPanel.set_data()`，見下方）。data 是 fetch_position_detail() 的
     回傳值（不管是剛查到的，還是 position_detail_cache.json 讀出來的上次結果，
-    shape 都相同，見 tradingnote_finmind.POSITION_DETAIL_FIELDS）；「部位紀錄」
-    頁跟「個股」頁的 StockDetailDialog 共用這份畫面邏輯，畫在各自傳入的
-    label 上。note 非 None 時插在 header 下面一行，用來標示「這是上次的快取，
+    shape 都相同，見 tradingnote_finmind.POSITION_DETAIL_FIELDS）。note 非
+    None 時插在 header 下面一行，用來標示「這是上次的快取，
     背景更新中」或「背景更新失敗，顯示上次結果」。"""
     valuation = data["valuation"]
     history = data["institutional_history"]
@@ -563,7 +528,6 @@ def _render_detail_summary(label, header, data, note=None):
             )
 
     # QLabel 的簡單 Rich Text 可增加段落層級，又不需要額外建立大量 widget。
-    # 這個摘要在「部位紀錄」與個股彈窗共用，因此保留原有內容，只改善掃讀性。
     html_lines = []
     for index, line in enumerate(lines):
         if not line:
@@ -601,7 +565,7 @@ _DETAIL_CHART_SPECS = (
 
 
 class DetailChartPanel:
-    """「個股完整籌碼」（StockDetailDialog）／「部位紀錄」詳細資訊共用的
+    """「個股完整籌碼」（StockDetailDialog）詳細資訊用的
     8 張明細圖＋技術分析＋雙資料比較，10 個分頁全部用 LazyTabBuilder 延遲
     建立：分頁標籤／順序在建構時就看得到，但每個分頁背後的 StockChart／
     ComparisonWidget／TechnicalAnalysisWidget 直到第一次被切到才真正建立＋
@@ -616,7 +580,6 @@ class DetailChartPanel:
         self.tabs = QtWidgets.QTabWidget()
         self._lazy = LazyTabBuilder(self.tabs)
         self._data = None
-        self._executions = ()  # 這個代號自己的買賣成交，疊在「歷史股價」圖上
         self._technical_cache = None  # (data, technical_data)，data 換了才重算
         self._chart_states = []  # 對應 _DETAIL_CHART_SPECS，每項 {"chart": StockChart|None}
         for tab_label, _group_label, data_key, populate_fn, _series_fn in _DETAIL_CHART_SPECS:
@@ -637,10 +600,7 @@ class DetailChartPanel:
                 container.layout().addWidget(chart_page(chart))
                 state["chart"] = chart
             payload = (self._data or {}).get(data_key)
-            if data_key == "price_history":
-                populate_fn(chart, payload, self._executions)
-            else:
-                populate_fn(chart, payload)
+            populate_fn(chart, payload)
         return build
 
     def _technical_data(self):
@@ -680,18 +640,14 @@ class DetailChartPanel:
         sources.extend(_technical_comparison_sources(self._technical_data()))
         widget.set_sources(sources)
 
-    def set_data(self, data, executions=()):
-        """換股票／換部位／背景查詢回來新資料時呼叫：更新內部資料、把全部
+    def set_data(self, data):
+        """換股票／背景查詢回來新資料時呼叫：更新內部資料、把全部
         分頁標成「下次被切到時要重新 populate」，並立刻重新 populate 目前
         作用中的分頁——其餘分頁維持延遲，等使用者真的切過去才會用新資料
-        重新 populate。data 是 None 時（例如未選取任何部位）目前分頁會顯示
+        重新 populate。data 是 None 時（例如還沒選取任何股票）目前分頁會顯示
         對應的「查無資料」空狀態，跟原本 _populate_*_chart(chart, None) 的
-        行為一致。executions 是這個代號自己的買賣成交（見
-        tradingnote_tradejournal.list_executions_for_symbol），疊加在「歷史
-        股價」分頁上；呼叫端沒有股票可對應時（例如還沒選取任何部位）用
-        預設值 ()，不會疊出任何點。"""
+        行為一致。"""
         self._data = data
-        self._executions = executions
         self._technical_cache = None
         self._lazy.reset()
         self._lazy.activate_current()

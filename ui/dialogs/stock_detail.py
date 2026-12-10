@@ -13,7 +13,6 @@ from tradingnote_finmind import (
 )
 from tradingnote_history import _change_pct
 from tradingnote_technical import load_local_technical
-from tradingnote_tradejournal import list_executions_for_symbol
 
 from ui import app_paths
 from ui.badges import _chip_momentum_badges, _populate_badge_row, _render_theme_badges, _stock_trend_badges
@@ -36,11 +35,11 @@ class StockDetailDialog(DialogBase):
     （不吃 FinMind 額度，見 tradingnote_finmind.fetch_valuation）；上市（TWSE）
     股票、以及不分市場的三大法人買賣超，仍查 FinMind。查詢在背景執行緒跑
     （run_task_in_thread），避免網路延遲卡住整個視窗。「顯示完整籌碼面資訊」
-    按鈕另外提供跟「部位紀錄」頁選取部位時同一份資料（融資融券／外資持股／
-    借券／停資停券／VPT／MFI／KD／MACD／均線／RSI，見 _on_show_full_detail），共用同一份
-    position_detail_cache.json（key 是 ticker，不分是從部位紀錄還是這裡查
-    的）、也共用 _render_detail_summary／DetailChartPanel 畫面邏輯；不點按鈕
-    就不會多打完整籌碼查詢，避免瀏覽「個股」頁清單時無謂燒額度。"""
+    按鈕另外查一份更完整的資料（融資融券／外資持股／
+    借券／停資停券／VPT／MFI／KD／MACD／均線／RSI，見 _on_show_full_detail），結果存進
+    position_detail_cache.json（key 是 ticker）、共用 _render_detail_summary／
+    DetailChartPanel 畫面邏輯；不點按鈕就不會多打完整籌碼查詢，避免瀏覽
+    「個股」頁清單時無謂燒額度。"""
 
     def __init__(self, parent, ticker, name, finmind_token, market=None):
         super().__init__(parent)
@@ -114,7 +113,7 @@ class StockDetailDialog(DialogBase):
         self._layout.addWidget(self.local_technical_widget, 1)
         self.resize(900, 650)
 
-        self.full_detail_button = QtWidgets.QPushButton("顯示完整籌碼面資訊（同部位紀錄）")
+        self.full_detail_button = QtWidgets.QPushButton("顯示完整籌碼面資訊")
         self.full_detail_button.clicked.connect(self._on_show_full_detail)
         self._layout.addWidget(self.full_detail_button)
         self._full_detail_widgets_built = False
@@ -209,8 +208,6 @@ class StockDetailDialog(DialogBase):
         self.local_technical_widget.setVisible(False)
 
         self.full_detail_panel = DetailChartPanel()
-        # 只查一次（本地 SQLite，不是 FinMind 額度），「歷史股價」分頁疊加用。
-        self._trade_executions = list_executions_for_symbol(app_paths.HISTORY_DB_PATH, self.ticker)
 
         insert_at = self._layout.indexOf(self.full_detail_button) + 1
         self._layout.insertWidget(insert_at, _detail_summary_scroll(self.full_detail_label))
@@ -230,13 +227,12 @@ class StockDetailDialog(DialogBase):
         # 股票身分與即時價格已在上方 hero 區呈現，詳細摘要不再重複一次標題。
         header = ""
 
-        # 跟「部位紀錄」頁 _load_position_detail 同一招：先顯示上次永久存下來
-        # 的結果（有的話），背景照樣重打一次 FinMind 拿最新資料。
+        # 先顯示上次永久存下來的結果（有的話），背景照樣重打一次 FinMind 拿最新資料。
         cached = load_position_detail_cache(app_paths.POSITION_DETAIL_CACHE_PATH, self.ticker)
         if cached is not None:
             note = f"（上次查詢：{_format_fetched_at(cached['fetched_at'])}，背景更新中...）"
             _render_detail_summary(self.full_detail_label, header, cached, note)
-            self.full_detail_panel.set_data(cached, executions=self._trade_executions)
+            self.full_detail_panel.set_data(cached)
         else:
             self.full_detail_label.setText(f"{header}\n\nFinMind 查詢中...")
             self.full_detail_panel.clear()
@@ -257,13 +253,13 @@ class StockDetailDialog(DialogBase):
         self.full_detail_button.setEnabled(True)
         self.full_detail_button.setText("重新整理完整籌碼面資訊")
         _render_detail_summary(self.full_detail_label, header, data)
-        self.full_detail_panel.set_data(data, executions=self._trade_executions)
+        self.full_detail_panel.set_data(data)
         self._notify_finmind_call()
 
     def _on_full_detail_error(self, header, message, cached):
         self.full_detail_button.setEnabled(True)
-        # 跟部位紀錄頁一樣：有上次快取就繼續顯示它＋「背景更新失敗」提示，
-        # 不要把已經在畫面上的舊資料清空。
+        # 有上次快取就繼續顯示它＋「背景更新失敗」提示，不要把已經在畫面上的
+        # 舊資料清空。
         if cached is not None:
             self.full_detail_button.setText("重新整理完整籌碼面資訊")
             note = (
@@ -271,9 +267,9 @@ class StockDetailDialog(DialogBase):
                 f"{_format_fetched_at(cached['fetched_at'])}）"
             )
             _render_detail_summary(self.full_detail_label, header, cached, note)
-            self.full_detail_panel.set_data(cached, executions=self._trade_executions)
+            self.full_detail_panel.set_data(cached)
         else:
-            self.full_detail_button.setText("顯示完整籌碼面資訊（同部位紀錄）")
+            self.full_detail_button.setText("顯示完整籌碼面資訊")
             self.full_detail_label.setText(
                 f"{header}\n\nFinMind 查詢失敗：{message}\n\n"
                 "可能原因：FinMind token 未設定或已失效、已超過免費額度，或該股票暫無此資料。"

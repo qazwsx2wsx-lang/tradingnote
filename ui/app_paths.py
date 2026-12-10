@@ -5,7 +5,6 @@
 
 from tradingnote_paths import APP_PATHS
 DATA_DIR = APP_PATHS.data_dir
-POSITIONS_PATH = APP_PATHS.positions
 CACHE_PATH = APP_PATHS.price_cache
 FUTURES_CACHE_PATH = APP_PATHS.futures_cache
 FUTURES_LARGE_TRADERS_CACHE_PATH = APP_PATHS.futures_large_traders_cache
