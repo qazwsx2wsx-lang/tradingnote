@@ -3,6 +3,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
 from PySide6 import QtCore, QtGui, QtWidgets
 from ui.theme import STYLESHEET
+from ui.charts.base import CandlestickItem
 from ui.stock_charts import StockChart, ComparisonWidget, chart_page, LazyTabBuilder
 import ui.charts.detail as detail
 
@@ -102,6 +103,41 @@ class StockChartTests(unittest.TestCase):
                 populate_fn(chart, data)
                 self.assertEqual(sorted(chart.series()), sorted(series_fn(data)))
                 chart.close()
+
+    def test_price_chart_candle_mode_draws_candlesticks_and_sets_inspect_series(self):
+        chart = StockChart()
+        # chart_page() 把 chart 塞進回傳的 page 的 layout，page 變成 chart 的
+        # Qt parent；page 沒有 Python 參照會被回收，連帶把 chart 也刪掉
+        # （沒掛 readout 的其他測試用不到 page，才沒遇到這個問題），所以要留
+        # 著參照到測試結束。
+        page = chart_page(chart)
+        history = [
+            dict(date="2026-09-10", open=100.0, high=105.0, low=98.0, close=102.0),
+            dict(date="2026-09-11", open=102.0, high=103.0, low=99.0, close=97.0),
+        ]
+        detail._populate_price_chart(chart, history, mode="candle")
+        candles = [item for item in chart.plotItem.items if isinstance(item, CandlestickItem)]
+        self.assertEqual(len(candles), 1)
+        chart.select_index(1)
+        self.assertIn("開盤：102.00", chart.readout.text())
+        self.assertIn("最高：103.00", chart.readout.text())
+        self.assertIn("最低：99.00", chart.readout.text())
+        self.assertIn("收盤：97.00", chart.readout.text())
+        page.close()
+
+    def test_price_chart_candle_mode_skips_days_missing_ohlc(self):
+        """FinMind 某些日期只有收盤價，沒有完整 open／high／low：那天不猜測
+        要畫在哪裡，直接跳過（見 ui.charts.base.candlestick 的說明）。"""
+        chart = StockChart()
+        history = [
+            dict(date="2026-09-10", open=None, high=None, low=None, close=100.0),
+            dict(date="2026-09-11", open=100.0, high=104.0, low=99.0, close=103.0),
+        ]
+        detail._populate_price_chart(chart, history, mode="candle")
+        candles = [item for item in chart.plotItem.items if isinstance(item, CandlestickItem)]
+        self.assertEqual(len(candles[0]._bars), 1)
+        self.assertEqual(candles[0]._bars[0][0], 1)  # 跳過的是第一天（index 0），留下的是 index 1
+        chart.close()
 
 
 class LazyTabBuilderTests(unittest.TestCase):
@@ -235,6 +271,28 @@ class DetailChartPanelTests(unittest.TestCase):
         self.app.processEvents()
         self.assertIs(panel._chart_states[flow_index]["chart"], chart)  # 同一個 widget，沒有重建
         self.assertEqual(chart.dates, ["2026-09-12", "2026-09-13", "2026-09-14"])
+        panel.tabs.close()
+
+    def test_price_chart_mode_toggle_switches_display_without_rebuilding_widget(self):
+        panel = detail.DetailChartPanel()
+        data = self._sample_data(["2026-09-10", "2026-09-11"])
+        data["price_history"] = [
+            dict(date="2026-09-10", open=100.0, high=103.0, low=98.0, close=101.0),
+            dict(date="2026-09-11", open=101.0, high=106.0, low=100.0, close=105.0),
+        ]
+        panel.set_data(data)
+        chart = panel._chart_states[0]["chart"]
+        self.assertEqual(panel._price_chart_mode, "trend")
+        self.assertFalse(any(isinstance(item, CandlestickItem) for item in chart.plotItem.items))
+
+        panel._set_price_chart_mode("candle")
+        self.assertEqual(panel._price_chart_mode, "candle")
+        self.assertIs(panel._chart_states[0]["chart"], chart)  # 同一個 widget，沒有重建
+        self.assertTrue(any(isinstance(item, CandlestickItem) for item in chart.plotItem.items))
+
+        panel._set_price_chart_mode("trend")
+        self.assertFalse(any(isinstance(item, CandlestickItem) for item in chart.plotItem.items))
+        self.assertTrue(chart.listDataItems())  # 切回趨勢線重新畫出收盤價那條線
         panel.tabs.close()
 
     def test_comparison_legend_does_not_accumulate_across_dual_axis_switches(self):

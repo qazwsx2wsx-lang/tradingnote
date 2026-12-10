@@ -11,6 +11,7 @@ from tradingnote_technical import calculate_indicators
 
 from ui.charts.base import (
     apply_chart_theme,
+    candlestick,
     clear_zoom_limits,
     empty_state,
     fit_series,
@@ -65,12 +66,19 @@ def _start_series_chart(chart, dates):
     return list(range(len(dates)))
 
 
-def _populate_price_chart(chart, price_history):
+def _populate_price_chart(chart, price_history, mode="trend"):
     """歷史股價走勢圖：price_history 是 fetch_stock_price_history() 的回傳格式
-    （list of {"date":, "close":, ...}，由舊到新排序），跟其他幾張圖吃的
-    {"dates":, "series":/"vpt":/"mfi":} dict 格式不同，這裡直接吃 list。只畫
-    收盤價（使用者要的是「歷史股價資訊圖」，不是另外疊漲跌%／成交量，避免跟
-    其他幾張圖一樣的軸混在一起）。點擊查值走 StockChart 共用的虛線＋readout。"""
+    （list of {"date":, "open":, "high":, "low":, "close":, ...}，由舊到新
+    排序），跟其他幾張圖吃的 {"dates":, "series":/"vpt":/"mfi":} dict 格式
+    不同，這裡直接吃 list。只畫股價本身（使用者要的是「歷史股價資訊圖」，
+    不是另外疊漲跌%／成交量，避免跟其他幾張圖一樣的軸混在一起）。
+
+    mode＝"trend"（預設）只畫收盤價線；mode＝"candle" 改畫 K 線（見
+    `ui.charts.base.candlestick`），這時把 open/high/low/close 四條序列塞進
+    `chart.inspect_series`，讓點擊查值（StockChart 共用的虛線＋readout）能
+    顯示完整四個數字，不是只有收盤價——`chart.clear()` 會把上次設的
+    `inspect_series` 清掉，所以兩種 mode 都要自己決定要不要重設，不能只在
+    trend 分支設、candle 分支漏設。"""
     chart.clear()
     if not price_history:
         return
@@ -78,10 +86,23 @@ def _populate_price_chart(chart, price_history):
     dates = [row["date"] for row in price_history]
     closes = [row["close"] for row in price_history]
     x = _start_series_chart(chart, dates)
-    line(chart, x, closes, "收盤價")
-    set_axis_label(chart, "left", "收盤價（元）")
-    set_title(chart, f"歷史股價｜近 {len(dates)} 個交易日")
-    fit_series(chart, x, closes)
+    if mode == "candle":
+        opens = [row.get("open") for row in price_history]
+        highs = [row.get("high") for row in price_history]
+        lows = [row.get("low") for row in price_history]
+        candlestick(chart, x, opens, highs, lows, closes)
+        if isinstance(chart, StockChart):
+            chart.inspect_series = [
+                (label, "元", {d: v for d, v in zip(dates, series) if v is not None})
+                for label, series in (("開盤", opens), ("最高", highs), ("最低", lows), ("收盤", closes))
+            ]
+        fit_values = [v for v in highs + lows if v is not None] or closes
+    else:
+        line(chart, x, closes, "收盤價")
+        fit_values = closes
+    set_axis_label(chart, "left", "收盤價（元）" if mode != "candle" else "股價（元）")
+    set_title(chart, f"歷史股價｜近 {len(dates)} 個交易日" + ("｜K線" if mode == "candle" else ""))
+    fit_series(chart, x, fit_values)
 
 
 def _populate_cumulative_flow_chart(chart, history, title):
@@ -581,6 +602,8 @@ class DetailChartPanel:
         self._lazy = LazyTabBuilder(self.tabs)
         self._data = None
         self._technical_cache = None  # (data, technical_data)，data 換了才重算
+        self._price_chart_mode = "trend"  # 歷史股價圖的顯示模式，見 _set_price_chart_mode
+        self._price_chart_state = None  # 歷史股價那張 chart 的 state dict，切換模式時用它重畫
         self._chart_states = []  # 對應 _DETAIL_CHART_SPECS，每項 {"chart": StockChart|None}
         for tab_label, _group_label, data_key, populate_fn, _series_fn in _DETAIL_CHART_SPECS:
             state = {"chart": None}
@@ -597,11 +620,47 @@ class DetailChartPanel:
             if chart is None:
                 chart = StockChart()
                 apply_chart_theme(chart)
+                if data_key == "price_history":
+                    self._price_chart_state = state
+                    container.layout().addWidget(self._build_price_mode_toggle())
                 container.layout().addWidget(chart_page(chart))
                 state["chart"] = chart
             payload = (self._data or {}).get(data_key)
-            populate_fn(chart, payload)
+            if data_key == "price_history":
+                populate_fn(chart, payload, mode=self._price_chart_mode)
+            else:
+                populate_fn(chart, payload)
         return build
+
+    def _build_price_mode_toggle(self):
+        """「歷史股價」分頁專用：K線／趨勢線切換（其餘 7 張明細圖是淨買賣超／
+        餘額之類的單一數值序列，沒有 OHLC，畫不出 K 線，所以只有這張圖有這排
+        按鈕）。沿用資金流向頁分類切換鍵（flowSectionButton）同一套可勾選按鈕
+        QSS，外觀跟全站其他切換鍵一致。"""
+        row_widget = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(row_widget)
+        row.setContentsMargins(0, 0, 0, 4)
+        row.addWidget(QtWidgets.QLabel("顯示："))
+        group = QtWidgets.QButtonGroup(row_widget)
+        group.setExclusive(True)
+        for mode, text in (("trend", "趨勢線"), ("candle", "K線")):
+            button = QtWidgets.QPushButton(text)
+            button.setCheckable(True)
+            button.setChecked(mode == self._price_chart_mode)
+            button.setProperty("flowSectionButton", True)
+            button.clicked.connect(lambda _checked, m=mode: self._set_price_chart_mode(m))
+            group.addButton(button)
+            row.addWidget(button)
+        row.addStretch(1)
+        return row_widget
+
+    def _set_price_chart_mode(self, mode):
+        if mode == self._price_chart_mode or self._price_chart_state is None:
+            return
+        self._price_chart_mode = mode
+        chart = self._price_chart_state["chart"]
+        payload = (self._data or {}).get("price_history")
+        _populate_price_chart(chart, payload, mode=mode)
 
     def _technical_data(self):
         if self._data is None:

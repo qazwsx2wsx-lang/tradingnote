@@ -6,6 +6,67 @@ Append-only 的歷史變更記錄，新的加在最上面（跟以前 HANDOFF.md
 
 ---
 
+## 2026-12-10（下午）「歷史股價」圖加 K線／趨勢線切換
+
+**動機**：上一輪刪完「部位紀錄」後 user 說「全部的線圖可以選擇K線或是趨勢線」，承接上一輪
+K 線可行性調查（當時說資料已經有 OHLC，只是沒畫出來，技術上可做）。
+
+**改法**：
+- 先用一個 subagent 掃過整個 `ui/`，確認「全部的線圖」裡只有 `ui/charts/detail.py` 的
+  `_populate_price_chart`（`DetailChartPanel` 的「歷史股價」分頁）畫的是股票自己的
+  OHLC 價格線；其餘 7 張明細圖（三大法人／法人分別／融資融券／VPT／MFI／借券賣出餘額／
+  借券成交）都是淨買賣超、餘額或技術指標之類的單一數值序列，沒有 open/high/low，K線切換
+  對它們沒有意義。`ui/tabs/stocks_tab.py` 的預覽卡只有文字 StatCard，沒有圖；
+  `ui/tabs/futures_tab.py`／`ui/dialogs/futures.py` 的大額交易人趨勢圖是未沖銷部位口數，
+  不是價格。所以這次只改「歷史股價」這一張圖，不是真的要動全部 8 張。
+- pyqtgraph 沒有內建 K 線元件，在 `ui/charts/base.py` 新增 `CandlestickItem`
+  （`pg.GraphicsObject` 子類，仿 pyqtgraph 官方 candlestick 範例的做法：用 `QPicture`
+  把全部 K 棒一次烘焙成單一繪圖物件，而不是每根 K 棒各自建一個 GraphicsItem）跟
+  `candlestick(chart, x, opens, highs, lows, closes)` helper。紅漲綠跌跟專案既有
+  `COLOR_GAIN`／`COLOR_LOSS`（台股慣例，不是國際慣例的綠漲紅跌）一致；開盤＝收盤那天
+  （一字線／十字線）方塊高度會是 0 畫不出來，改畫一條跟影線等寬的水平線；某天
+  open/high/low 缺資料（FinMind 偶爾只有收盤價）就跳過那天，不猜測要畫在哪裡。
+- `_populate_price_chart(chart, price_history, mode="trend")` 加 `mode` 參數：
+  `"trend"`（預設，原本行為，軸標籤維持「收盤價（元）」不變，確保 `_price_chart_series`
+  給 `ComparisonWidget`／「雙資料比較」用的序列格式沒變）畫收盤價線；`"candle"` 改畫
+  K 線（軸標籤改「股價（元）」，因為這時畫面上不是單一條「收盤價」），並把
+  open/high/low/close 四條序列塞進 `chart.inspect_series`（`StockChart` 共用的點擊查值
+  機制），點擊能看到完整四個數字，不是只有收盤價。
+- `DetailChartPanel._make_chart_build` 針對 `data_key == "price_history"` 特別處理：
+  第一次建立分頁時，在 chart 上方多加一排「趨勢線／K線」切換鍵（`_build_price_mode_toggle`，
+  沿用資金流向頁「顯示分類」那組切換鍵同一套 `flowSectionButton` QSS property，外觀跟全站
+  其他切換鍵一致，只是語意不同），`QButtonGroup` 互斥；點擊呼叫 `_set_price_chart_mode`，
+  只重新 populate 同一個 `StockChart`（`self._price_chart_state["chart"]`），不重建
+  widget、不影響其他分頁的 lazy-build 狀態。
+
+**驗證**：
+- `test_stock_charts.py` 新增 3 項測試：K 線顏色／位置正確、`inspect_series` 給出正確的
+  開高低收四個數字（`test_price_chart_candle_mode_draws_candlesticks_and_sets_inspect_series`）；
+  缺 OHLC 的日期被跳過、不是補 0 或報錯
+  （`test_price_chart_candle_mode_skips_days_missing_ohlc`）；
+  `DetailChartPanel._set_price_chart_mode` 切換模式後 `panel._chart_states[0]["chart"]`
+  還是同一個物件、沒有重建
+  （`test_price_chart_mode_toggle_switches_display_without_rebuilding_widget`）。
+- `python -m unittest discover` 全套 216 項測試通過，只剩跟這次改動無關的那個既有失敗
+  （`test_full_window_four_pages_and_revision_refresh`，見上一輪 entry）。
+- 手動寫一支腳本（跑完即刪）用 `DetailChartPanel` 灌 20 天假 OHLC 資料、`grab()` 存截圖，
+  先確認趨勢線模式畫面不變，再**真的點擊**「K線」按鈕（不是繞過 UI 直接呼叫
+  `_set_price_chart_mode`）確認按鈕高亮狀態正確切換、K 線渲染正確（紅漲綠跌、wick／實體
+  都在正確位置）。
+- `find . -name "*.py" | xargs py_compile` 全部通過。
+
+**未做**／**沒有**：
+- K 線資料來源沒變，還是 FinMind 技術指標路徑即時查詢（約 150 個交易日），**沒有**把
+  OHLC 持久化進 `daily_prices`（目前只存收盤價）——想要更長天期的 K 線歷史需要另外處理
+  這塊，這次沒做。
+- 其餘 7 張明細圖（三大法人等）**維持原本折線呈現，沒有加 K 線切換**，因為它們根本沒有
+  OHLC 資料，不是忘記做。
+- STATUS.md／CHANGELOG.md 以外，README.md／ARCHITECTURE.md 這次**沒有**額外修改（這個
+  功能是上一輪刪除 K 線功能調查的直接延伸，模組清單／架構層級沒有變化，只是其中一個既有
+  函式多了一個參數、一個檔案多了兩個 helper，不影響檔案結構或依賴方向的敘述）。
+
+---
+
 ## 2026-12-10（中午）刪除「部位紀錄」分頁與底下整個交易／部位資料層
 
 **動機**：user 說「刪掉部位紀錄\n思考如何有K線能顯示」，覺得整個 app 有點雜亂。確認過

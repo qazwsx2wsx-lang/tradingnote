@@ -9,6 +9,8 @@ hex，背景有兩種、同一個法人在不同頁面不同顏色。現在規�
   `limit_zoom_to_data()` 鎖在資料範圍）與 `"static"`（排行榜這類固定版面，鎖定滑鼠）。
 """
 
+import math
+
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui
 
@@ -133,6 +135,57 @@ def signed_bars(chart, positions, values, *, thickness=0.64, horizontal=False):
             x=list(positions), height=values, width=thickness,
             brushes=signed_brushes(values), pen=pg.mkPen(None),
         )
+    chart.addItem(item)
+    return item
+
+
+class CandlestickItem(pg.GraphicsObject):
+    """K 線圖主體：每根 K 棒一條上下影線＋一個實體方塊，紅漲綠跌（跟本專案
+    COLOR_GAIN／COLOR_LOSS 的紅漲綠跌慣例一致，不是國際慣例的綠漲紅跌）。
+    用 QPicture 把全部 K 棒一次性烘焙成單一繪圖物件，效能遠勝於每根 K 棒各自
+    建立一個 GraphicsItem——這是 pyqtgraph 官方 candlestick 範例的標準做法，
+    pyqtgraph 本身沒有內建的 K 線元件。"""
+
+    def __init__(self, bars, *, width=0.6):
+        super().__init__()
+        self._bars = bars
+        self._width = width
+        self._picture = QtGui.QPicture()
+        painter = QtGui.QPainter(self._picture)
+        half = width / 2
+        for x, o, h, l, c in bars:
+            color = COLOR_GAIN if c >= o else COLOR_LOSS
+            painter.setPen(pg.mkPen(color, width=1))
+            painter.drawLine(QtCore.QPointF(x, l), QtCore.QPointF(x, h))
+            painter.setBrush(pg.mkBrush(color))
+            top, bottom = max(o, c), min(o, c)
+            if math.isclose(top, bottom):
+                # 開盤＝收盤（一字線／十字線）：方塊高度會是 0 畫不出來，改畫一條
+                # 跟影線等寬的水平線，至少看得到這天收在哪個價位。
+                painter.drawLine(QtCore.QPointF(x - half, c), QtCore.QPointF(x + half, c))
+            else:
+                painter.drawRect(QtCore.QRectF(x - half, bottom, width, top - bottom))
+        painter.end()
+
+    def paint(self, painter, *args):
+        painter.drawPicture(0, 0, self._picture)
+
+    def boundingRect(self):
+        return QtCore.QRectF(self._picture.boundingRect())
+
+
+def candlestick(chart, x, opens, highs, lows, closes, *, width=0.6):
+    """畫一組 K 線（見 CandlestickItem）。某天 open／high／low 缺資料（例如
+    FinMind 某些日期沒有完整 OHLC，只有收盤價）就跳過那天，不猜測要畫在哪裡；
+    回傳的 item 沒有 name，不會出現在圖例或 StockChart.series() 裡，呼叫端要
+    自己決定點擊查值要讀哪些序列（見 ui/charts/detail.py 的
+    `chart.inspect_series`）。"""
+    bars = [
+        (xi, o, h, l, c)
+        for xi, o, h, l, c in zip(x, opens, highs, lows, closes)
+        if o is not None and h is not None and l is not None and c is not None
+    ]
+    item = CandlestickItem(bars, width=width)
     chart.addItem(item)
     return item
 
