@@ -347,7 +347,7 @@ class TechnicalAnalysisWidget(QtWidgets.QWidget):
 
 
 def _technical_comparison_sources(technical_data):
-    """把 calculate_indicators() 的全部 24 類指標轉成「雙資料比較」
+    """把 calculate_indicators() 的全部 24 類指標轉成「資料比較」
     （ComparisonWidget）可選的來源。技術分析分頁畫面上一次只會顯示使用者選取
     的其中一種指標，但比較功能要能選到全部 24 種，所以直接從計算結果取序列，
     不透過畫在 TechnicalAnalysisWidget 上的那份曲線。每個指標類別各自成一組
@@ -370,9 +370,9 @@ def _technical_comparison_sources(technical_data):
 
 def _price_chart_series(price_history):
     """比照 `_populate_price_chart` 的畫法（只有一條「收盤價」曲線），直接從
-    原始 `price_history` 算出「雙資料比較」可用的序列，不依賴股價圖 widget
+    原始 `price_history` 算出「資料比較」可用的序列，不依賴股價圖 widget
     是否已經建立／populate 過——延遲分頁（見 `ui.stock_charts.LazyTabBuilder`）
-    下，「雙資料比較」分頁可能在使用者還沒切到「歷史股價」分頁前就被打開。"""
+    下，「資料比較」分頁可能在使用者還沒切到「歷史股價」分頁前就被打開。"""
     if not price_history:
         return []
     values = {row["date"]: float(row["close"]) for row in price_history if row.get("close") is not None}
@@ -569,7 +569,7 @@ def _render_detail_summary(label, header, data, note=None):
 
 
 # (tab_label, comparison_group_label, data_key, populate_fn, series_fn)：
-# DetailChartPanel 的 8 張明細圖分頁共用這份對照表，series_fn 給「雙資料比較」
+# DetailChartPanel 的 8 張明細圖分頁共用這份對照表，series_fn 給「資料比較」
 # 分頁用，直接從原始資料算序列，不依賴對應的 StockChart 是否已經建立。
 _DETAIL_CHART_SPECS = (
     ("歷史股價", "股價", "price_history", _populate_price_chart, _price_chart_series),
@@ -587,11 +587,11 @@ _DETAIL_CHART_SPECS = (
 
 class DetailChartPanel:
     """「個股完整籌碼」（StockDetailDialog）詳細資訊用的
-    8 張明細圖＋技術分析＋雙資料比較，10 個分頁全部用 LazyTabBuilder 延遲
+    8 張明細圖＋技術分析＋資料比較，10 個分頁全部用 LazyTabBuilder 延遲
     建立：分頁標籤／順序在建構時就看得到，但每個分頁背後的 StockChart／
     ComparisonWidget／TechnicalAnalysisWidget 直到第一次被切到才真正建立＋
     populate；已建立過的分頁物件永久保留（不重建），只有內容會在 set_data()
-    之後、下次被切到時重新 populate。「雙資料比較」分頁直接從 set_data() 存
+    之後、下次被切到時重新 populate。「資料比較」分頁直接從 set_data() 存
     的原始資料算序列（見 _DETAIL_CHART_SPECS 的 series_fn／
     _technical_comparison_sources），不依賴其他分頁的 StockChart 是否已經
     建立過，所以使用者可以在完全沒造訪過其他 8 個分頁的情況下直接打開「雙
@@ -612,7 +612,7 @@ class DetailChartPanel:
         self._technical_state = {"widget": None}
         self._lazy.add_tab("技術分析", self._build_technical_tab)
         self._comparison_state = {"widget": None}
-        self._lazy.add_tab("雙資料比較", self._build_comparison_tab)
+        self._lazy.add_tab("資料比較", self._build_comparison_tab)
 
     def _make_chart_build(self, state, data_key, populate_fn):
         def build(container):

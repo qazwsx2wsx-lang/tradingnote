@@ -4,8 +4,15 @@ import math
 import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
-from ui.charts.base import ChartWidget, apply_chart_theme, set_date_ticks, set_title  # noqa: F401（re-export 給既有 import）
-from ui.theme import CHART_LINE_WIDTH, COLOR_ACCENT, COLOR_SPECIAL, COLOR_TEXT, COLOR_MUTED
+from ui.charts.base import (  # noqa: F401（re-export 給既有 import）
+    ChartWidget,
+    apply_chart_theme,
+    series_color,
+    set_axis_label,
+    set_date_ticks,
+    set_title,
+)
+from ui.theme import CHART_LINE_WIDTH, COLOR_MUTED
 
 
 class StockChart(ChartWidget):
@@ -129,29 +136,30 @@ class LazyTabBuilder(QtCore.QObject):
 
 
 class ComparisonWidget(QtWidgets.QWidget):
+    """「資料比較」分頁：左側分類樹勾選任意數量的序列，全部疊在右側同一張圖
+    上——2026-12-10 改版，原本是左右兩個下拉選單各選一條、單位不同才切成雙軸
+    （一次最多只能比較 2 條）。多條序列的單位往往差很多（元／股／張／%／技術
+    指標原始值），直接疊在一起數字對不起來，所以全部換算成「以該序列自己
+    第一筆資料為基準的漲跌%」，不管原始單位是什麼都能疊在同一個 Y 軸上比較
+    走勢；點擊查值仍然顯示原始數值＋單位（`inspect_series` 存的是原始值，不是
+    換算後的%），不是只看得到換算後的百分比。某條序列第一筆資料剛好是 0（或
+    整段都沒資料）沒辦法算漲跌%，直接跳過不畫，不勉強硬除。"""
+
     def __init__(self):
         super().__init__()
-        layout = QtWidgets.QVBoxLayout(self)
-        controls = QtWidgets.QHBoxLayout()
-        self.selectors = [QtWidgets.QComboBox(), QtWidgets.QComboBox()]
-        for title, combo in zip(("資料 A", "資料 B"), self.selectors):
-            controls.addWidget(QtWidgets.QLabel(title))
-            controls.addWidget(combo, 1)
-            combo.currentIndexChanged.connect(self.refresh)
-        layout.addLayout(controls)
+        layout = QtWidgets.QHBoxLayout(self)
+        self.tree = QtWidgets.QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setFixedWidth(220)
+        self.tree.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self.tree)
+
         self.chart = StockChart()
         apply_chart_theme(self.chart)
-        layout.addWidget(chart_page(self.chart))
-        self.right = pg.ViewBox()
-        self.chart.scene().addItem(self.right)
-        self.chart.getAxis("right").linkToView(self.right)
-        self.right.setXLink(self.chart.getViewBox())
-        self.chart.getViewBox().sigResized.connect(self._resize)
-        self.catalog = {}
+        layout.addWidget(chart_page(self.chart), 1)
 
-    def _resize(self):
-        self.right.setGeometry(self.chart.getViewBox().sceneBoundingRect())
-        self.right.linkedViewChanged(self.chart.getViewBox(), self.right.XAxis)
+        self.catalog = {}
+        self._checked = set()
 
     def clear(self):
         self.set_sources([])
@@ -162,66 +170,74 @@ class ComparisonWidget(QtWidgets.QWidget):
         既有圖表），也可以直接是一份 [(name, unit, values), ...] 序列清單
         （不需要真的畫在畫面上，例如「技術分析」24 類指標——同一時間畫面上
         只會顯示其中一種指標，但比較功能要能選到全部 24 種，所以直接從計算
-        結果取序列，不透過畫出來的曲線）。"""
-        previous = [combo.currentText() for combo in self.selectors]
+        結果取序列，不透過畫出來的曲線）。換股票／資料重新整理時呼叫：同一個
+        key（"分類／名稱"）在新資料裡還在的話維持原本勾選狀態，換股票不會把
+        使用者選好的比較組合清空。"""
         self.catalog = {}
-        for group, source in sources:
-            series_list = source.series() if hasattr(source, "series") else source
-            for name, unit, values in series_list:
-                self.catalog[f"{group}／{name}"] = (name, unit, values)
-        for i, combo in enumerate(self.selectors):
-            with QtCore.QSignalBlocker(combo):
-                combo.clear()
-                combo.addItems(list(self.catalog))
-                index = combo.findText(previous[i])
-                combo.setCurrentIndex(index if index >= 0 else min(i, combo.count() - 1))
-                combo.setEnabled(bool(self.catalog))
+        with QtCore.QSignalBlocker(self.tree):
+            self.tree.clear()
+            for group, source in sources:
+                series_list = source.series() if hasattr(source, "series") else source
+                if not series_list:
+                    continue
+                group_item = QtWidgets.QTreeWidgetItem([group])
+                group_item.setFlags(group_item.flags() & ~QtCore.Qt.ItemIsUserCheckable)
+                self.tree.addTopLevelItem(group_item)
+                for name, unit, values in series_list:
+                    key = f"{group}／{name}"
+                    self.catalog[key] = (name, unit, values)
+                    item = QtWidgets.QTreeWidgetItem([name])
+                    item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+                    item.setData(0, QtCore.Qt.UserRole, key)
+                    item.setCheckState(0, QtCore.Qt.Checked if key in self._checked else QtCore.Qt.Unchecked)
+                    group_item.addChild(item)
+        self._checked &= set(self.catalog)
+        self.refresh()
+
+    def _on_item_changed(self, item, _column):
+        key = item.data(0, QtCore.Qt.UserRole)
+        if key is None:  # 分類標題列，不是可勾選的序列
+            return
+        if item.checkState(0) == QtCore.Qt.Checked:
+            self._checked.add(key)
+        else:
+            self._checked.discard(key)
         self.refresh()
 
     def refresh(self):
         self.chart.clear()
-        self.right.clear()
-        self.chart.hideAxis("right")
-        # 雙軸模式（見下方 dual 分支）把右軸那條線手動塞進
-        # self.chart.plotItem.legend，不是透過 self.chart.addItem()，所以
-        # StockChart.clear() → PlotItem.clear() 的 removeItem() 迴圈看不到它、
-        # 也就不會連帶把它從圖例移除——每次切換到雙軸的資料都會多留一筆圖例，
-        # 越切越多（2026-09-17 實機操作發現）。這裡直接清空整個圖例，兩條線
-        # 的圖例都在下面重新加回來，不管走哪個分支都不會累積殘留項目。
-        if self.chart.plotItem.legend is not None:
-            self.chart.plotItem.legend.clear()
-        selected = [self.catalog.get(combo.currentText()) for combo in self.selectors]
-        if not all(selected):
-            set_title(self.chart, "尚無可比較資料")
+        selected = sorted(
+            ((key, *self.catalog[key]) for key in self._checked if key in self.catalog),
+            key=lambda row: row[0],  # 穩定順序：勾選順序不影響顏色／圖例排列
+        )
+        if not selected:
+            set_title(self.chart, "勾選左側項目開始比較")
             return
-        if self.selectors[0].currentText() == self.selectors[1].currentText():
-            set_title(self.chart, "請選擇兩項不同資料")
-            return
-        dates = sorted(set(selected[0][2]) | set(selected[1][2]))
+        dates = sorted(set().union(*(values.keys() for _key, _name, _unit, values in selected)))
         self.chart.dates = dates
-        self.chart.inspect_series = selected
-        # Axis captions can include the metric name; compare known compatible units.
-        def unit_key(label):
-            return label.split("（")[-1].rstrip("）") if "（" in label else label
-        dual = unit_key(selected[0][1]) != unit_key(selected[1][1])
-        for i, (name, unit, values) in enumerate(selected):
-            color = (COLOR_ACCENT, COLOR_SPECIAL)[i]
-            curve = pg.PlotDataItem(list(range(len(dates))),
-                                   [values.get(day, float("nan")) for day in dates],
-                                   pen=pg.mkPen(color, width=CHART_LINE_WIDTH), name=name, connect="finite",
-                                   symbol="o", symbolSize=4, symbolBrush=color, symbolPen=None)
-            if i == 1 and dual:
-                self.chart.showAxis("right")
-                self.chart.setLabel("right", unit, color=color)
-                self.right.addItem(curve)
-                self.chart.plotItem.legend.addItem(curve, name)
-            else:
-                self.chart.addItem(curve)
-            if i == 0:
-                self.chart.setLabel("left", unit if dual else " / ".join(dict.fromkeys(s[1] for s in selected)), color=color if dual else COLOR_TEXT)
+        # 讀出用 key（"分類／名稱"）當顯示名稱，不是裸 name：不同分類常常剛好
+        # 同名（例如「三大法人累計」跟「法人分別累計」都有「外資」），同時勾選
+        # 兩個的話裸 name 會讓圖例跟點擊查值分不出是哪一條。
+        self.chart.inspect_series = [(key, unit, values) for key, _name, unit, values in selected]
+        plotted = 0
+        for index, (key, name, unit, values) in enumerate(selected):
+            baseline = next((values[d] for d in dates if values.get(d) is not None), None)
+            if not baseline:
+                continue
+            color = series_color(name, index)  # 顏色仍用裸 name 查 ENTITY_COLORS（外資／投信…跟其他圖表同色）
+            ys = [
+                (values[d] - baseline) / baseline * 100 if values.get(d) is not None else float("nan")
+                for d in dates
+            ]
+            curve = pg.PlotDataItem(
+                list(range(len(dates))), ys,
+                pen=pg.mkPen(color, width=CHART_LINE_WIDTH), name=key, connect="finite",
+                symbol="o", symbolSize=4, symbolBrush=color, symbolPen=None,
+            )
+            self.chart.addItem(curve)
+            plotted += 1
         set_date_ticks(self.chart, dates, max_labels=6)
-        set_title(self.chart, "雙資料比較｜點擊查看同日數值")
-        self._resize()
+        set_axis_label(self.chart, "left", "漲跌幅%（各自以第一筆資料為基準）")
+        set_title(self.chart, f"資料比較｜已選 {plotted} 項｜點擊查看同日數值" if plotted else "勾選項目沒有可用的基準值")
         self.chart.enableAutoRange()
-        self.right.enableAutoRange(axis=pg.ViewBox.YAxis)
         self.chart.setXRange(0, max(1, len(dates) - 1), padding=.02)

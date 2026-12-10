@@ -8,6 +8,20 @@ from ui.stock_charts import StockChart, ComparisonWidget, chart_page, LazyTabBui
 import ui.charts.detail as detail
 
 
+def _check_series(widget, key, checked=True):
+    """在 ComparisonWidget 左側分類樹裡找到 key（"分類／名稱"）對應的項目，
+    設 checkState 模擬使用者打勾／取消打勾（會觸發 itemChanged，跟真的點擊
+    效果相同）。"""
+    for i in range(widget.tree.topLevelItemCount()):
+        group_item = widget.tree.topLevelItem(i)
+        for j in range(group_item.childCount()):
+            child = group_item.child(j)
+            if child.data(0, QtCore.Qt.UserRole) == key:
+                child.setCheckState(0, QtCore.Qt.Checked if checked else QtCore.Qt.Unchecked)
+                return
+    raise AssertionError(f"key not found in comparison tree: {key}")
+
+
 class StockChartTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -24,7 +38,7 @@ class StockChartTests(unittest.TestCase):
         cls.app.setStyleSheet("")
         cls.app.setFont(QtGui.QFont())
 
-    def test_date_alignment_missing_values_and_axis_switch(self):
+    def test_comparison_adds_and_removes_arbitrary_number_of_series_normalized_to_percent(self):
         price, margin = StockChart(), StockChart()
         detail._populate_price_chart(price, [dict(date="2026-09-10", close=100), dict(date="2026-09-14", close=110)])
         detail._populate_margin_chart(margin, {"dates": ["2026-09-11", "2026-09-14"], "series": {"融資餘額": [20, 25], "融券餘額": [10, 12]}})
@@ -33,25 +47,80 @@ class StockChartTests(unittest.TestCase):
         compare.show()
         compare.set_sources([("股價", price), ("融資融券", margin)])
         self.app.processEvents()
+        self.assertIn("股價／收盤價", compare.catalog)
+        self.assertIn("融資融券／融資餘額", compare.catalog)
+        self.assertIn("融資融券／融券餘額", compare.catalog)
+
+        # 一開始沒有任何勾選，是空圖，不是舊版那樣預設硬選兩條。
+        self.assertEqual(compare.chart.listDataItems(), [])
+
+        _check_series(compare, "股價／收盤價")
+        _check_series(compare, "融資融券／融資餘額")
+        _check_series(compare, "融資融券／融券餘額")
+        self.app.processEvents()
         self.assertEqual(compare.chart.dates, ["2026-09-10", "2026-09-11", "2026-09-14"])
-        compare.chart.select_index(1)
-        self.assertIn("收盤價：無資料", compare.chart.readout.text())
-        self.assertIn("融資餘額：20.00", compare.chart.readout.text())
-        self.assertTrue(compare.chart.getAxis("right").isVisible())
-        self.assertEqual(len(compare.right.addedItems), 1)
+        self.assertEqual(len(compare.chart.listDataItems()), 3)  # 三條同時疊圖，不是只能選 2 條
+
+        # 100→110 是 +10%；20→25 是 +25%；10→12 是 +20%：各自以自己第一筆
+        # 資料為基準換算成%，不是原始數字直接疊圖。
+        curves = {curve.name(): curve for curve in compare.chart.listDataItems()}
+        _, price_ys = curves["股價／收盤價"].getData()
+        self.assertAlmostEqual(price_ys[-1], 10.0)
+        _, margin_ys = curves["融資融券／融資餘額"].getData()
+        self.assertAlmostEqual(margin_ys[-1], 25.0)
+        _, short_ys = curves["融資融券／融券餘額"].getData()
+        self.assertAlmostEqual(short_ys[-1], 20.0)
+
+        compare.chart.select_index(1)  # 2026-09-11：股價那天沒資料，融資融券兩條都有
+        self.assertIn("股價／收盤價：無資料", compare.chart.readout.text())
+        self.assertIn("融資融券／融資餘額：20.00", compare.chart.readout.text())
+        self.assertIn("融資融券／融券餘額：10.00", compare.chart.readout.text())
         compare.grab().save("_qa_gui/stock_comparison.png")
-        compare.selectors[0].setCurrentIndex(1)
-        compare.selectors[1].setCurrentIndex(2)
-        self.assertFalse(compare.chart.getAxis("right").isVisible())
-        self.assertEqual(len(compare.right.addedItems), 0)
+
+        # 取消勾選一項，圖上立刻少一條，不用重新呼叫 set_sources 才生效。
+        _check_series(compare, "融資融券／融券餘額", checked=False)
+        self.app.processEvents()
         self.assertEqual(len(compare.chart.listDataItems()), 2)
+
         price.cleared.connect(compare.clear)
         price.clear()
         self.assertFalse(compare.chart.dates)
-        self.assertEqual(compare.selectors[0].count(), 0)
+        self.assertEqual(compare.tree.topLevelItemCount(), 0)
         compare.close()
         price.close()
         margin.close()
+
+    def test_comparison_skips_series_with_zero_or_missing_baseline(self):
+        """第一筆資料剛好是 0 沒辦法換算成漲跌%（除以 0），這條序列直接跳過
+        不畫，不是硬除出 inf／NaN 畫出一條壞掉的線。"""
+        compare = ComparisonWidget()
+        compare.set_sources([
+            ("測試", [
+                ("零起點", "元", {"2026-09-10": 0.0, "2026-09-11": 5.0}),
+                ("正常", "元", {"2026-09-10": 10.0, "2026-09-11": 12.0}),
+            ]),
+        ])
+        _check_series(compare, "測試／零起點")
+        _check_series(compare, "測試／正常")
+        self.app.processEvents()
+        names = {curve.name() for curve in compare.chart.listDataItems()}
+        self.assertNotIn("測試／零起點", names)
+        self.assertIn("測試／正常", names)
+        compare.close()
+
+    def test_comparison_keeps_checked_selection_across_set_sources(self):
+        """換股票／資料重新整理時會重新呼叫 set_sources()，使用者已經勾選的
+        比較組合要維持勾選，不能每次換股票就被清空重選。"""
+        compare = ComparisonWidget()
+        compare.set_sources([("股價", [("收盤價", "元", {"2026-09-10": 100.0})])])
+        _check_series(compare, "股價／收盤價")
+        self.app.processEvents()
+        self.assertEqual(len(compare.chart.listDataItems()), 1)
+
+        compare.set_sources([("股價", [("收盤價", "元", {"2026-09-11": 120.0})])])  # 模擬換股票
+        self.app.processEvents()
+        self.assertEqual(len(compare.chart.listDataItems()), 1)
+        compare.close()
 
     def test_click_readout_uses_cumulative_values_and_clears(self):
         chart = StockChart()
@@ -75,9 +144,9 @@ class StockChartTests(unittest.TestCase):
         page.close()
 
     def test_chart_series_helpers_match_populated_chart_series(self):
-        """`_xxx_chart_series(data)`（雙資料比較延遲分頁用，見圖表架構統整
+        """`_xxx_chart_series(data)`（資料比較延遲分頁用，見圖表架構統整
         第二階段）必須跟「先 populate 真正的 StockChart 再呼叫 .series()」
-        產生完全一致的結果，否則延遲分頁時「雙資料比較」會跟其他分頁的資料
+        產生完全一致的結果，否則延遲分頁時「資料比較」會跟其他分頁的資料
         對不起來。"""
         cases = [
             (detail._populate_price_chart, detail._price_chart_series,
@@ -187,7 +256,7 @@ class LazyTabBuilderTests(unittest.TestCase):
 
 class DetailChartPanelTests(unittest.TestCase):
     """圖表架構統整第三階段：StockDetailDialog 用的
-    DetailChartPanel（8 張明細圖＋技術分析＋雙資料比較，10 分頁延遲建立）。"""
+    DetailChartPanel（8 張明細圖＋技術分析＋資料比較，10 分頁延遲建立）。"""
 
     @classmethod
     def setUpClass(cls):
@@ -240,7 +309,7 @@ class DetailChartPanelTests(unittest.TestCase):
         panel.tabs.setCurrentIndex(comparison_index)
         self.app.processEvents()
 
-        # 「雙資料比較」以外的 8 個明細分頁（index 1~7；index 0 是預設分頁，
+        # 「資料比較」以外的 8 個明細分頁（index 1~7；index 0 是預設分頁，
         # 一開始就會建立）都還沒被造訪過，widget 應該仍是 None。
         for state in panel._chart_states[1:]:
             self.assertIsNone(state["chart"])
@@ -295,13 +364,13 @@ class DetailChartPanelTests(unittest.TestCase):
         self.assertTrue(chart.listDataItems())  # 切回趨勢線重新畫出收盤價那條線
         panel.tabs.close()
 
-    def test_comparison_legend_does_not_accumulate_across_dual_axis_switches(self):
-        """2026-09-17 實機操作發現：切換「雙資料比較」的下拉選單到不同單位
-        （觸發雙軸模式）好幾次後，左邊圖例越長越多，但圖上其實只畫 2 條線
-        ——因為雙軸那條線的圖例是手動塞進 legend（不是透過
-        self.chart.addItem()），StockChart.clear() 的 removeItem() 迴圈看不到
-        它，永遠不會被移除。這裡驗證切換過幾輪不同單位的資料之後，圖例項目
-        數量還是固定 2 個，不會累積殘留。"""
+    def test_comparison_legend_reflects_current_checked_selection_only(self):
+        """2026-12-10 改版拿掉了舊版雙軸、手動塞圖例那段邏輯（2026-09-17
+        發現的圖例累積 bug 的根源——雙軸那條線的圖例是手動塞進 legend，不是
+        透過 self.chart.addItem()，StockChart.clear() 的 removeItem() 迴圈看
+        不到它，永遠不會被移除）；新版每條線都走同一條 chart.addItem() 路徑，
+        這裡驗證反覆勾選／取消勾選好幾輪之後，圖例項目數量就是目前勾選的
+        項目數，不會累積殘留。"""
         panel = detail.DetailChartPanel()
         dates = ["2026-09-10", "2026-09-11"]
         panel.set_data({
@@ -314,15 +383,13 @@ class DetailChartPanelTests(unittest.TestCase):
         self.app.processEvents()
         compare = panel._comparison_state["widget"]
 
-        # 資料 A 固定「收盤價」（單位跟其他都不同，逼雙軸模式），資料 B 輪流
-        # 切到幾種不同單位的序列，每次都會經過「雙軸」那個手動塞圖例的分支。
-        combo_a, combo_b = compare.selectors
-        combo_a.setCurrentText("股價／收盤價")
-        for label in ("三大法人累計／外資", "VPT／VPT", "MFI／MFI", "三大法人累計／外資"):
-            combo_b.setCurrentText(label)
+        for key in ("股價／收盤價", "三大法人累計／外資", "VPT／VPT", "MFI／MFI"):
+            _check_series(compare, key)
+            _check_series(compare, key, checked=False)
+            _check_series(compare, key)
             self.app.processEvents()
 
-        self.assertEqual(len(compare.chart.plotItem.legend.items), 2)
+        self.assertEqual(len(compare.chart.plotItem.legend.items), 4)
         panel.tabs.close()
 
     def test_clear_shows_empty_state_on_active_tab(self):
