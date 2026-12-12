@@ -7,8 +7,10 @@ import html
 import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
+from tradingnote_intraday import format_time, merge_live_price_history
 from tradingnote_technical import calculate_indicators
 
+from ui.charts.intraday import IntradayChartWidget
 from ui.charts.base import (
     apply_chart_theme,
     candlestick,
@@ -101,7 +103,17 @@ def _populate_price_chart(chart, price_history, mode="trend"):
         line(chart, x, closes, "收盤價")
         fit_values = closes
     set_axis_label(chart, "left", "收盤價（元）" if mode != "candle" else "股價（元）")
-    set_title(chart, f"歷史股價｜近 {len(dates)} 個交易日" + ("｜K線" if mode == "candle" else ""))
+    title = f"歷史股價｜近 {len(dates)} 個交易日" + ("｜K線" if mode == "candle" else "")
+    last = price_history[-1]
+    if last.get("live"):
+        # 最後一根是盤中即時資料（tradingnote_intraday.merge_live_price_history 接上的），
+        # 標出來避免誤以為是收盤價
+        title += f"｜含今日盤中 {last.get('live_time') or ''}".rstrip()
+        top = last.get("high") if mode == "candle" and last.get("high") is not None else last["close"]
+        tag = pg.TextItem("盤中", color=COLOR_MUTED, anchor=(0.5, 1.2))
+        chart.addItem(tag)
+        tag.setPos(x[-1], top)
+    set_title(chart, title)
     fit_series(chart, x, fit_values)
 
 
@@ -587,7 +599,7 @@ _DETAIL_CHART_SPECS = (
 
 class DetailChartPanel:
     """「個股完整籌碼」（StockDetailDialog）詳細資訊用的
-    8 張明細圖＋技術分析＋資料比較，10 個分頁全部用 LazyTabBuilder 延遲
+    8 張明細圖＋分時走勢＋技術分析＋資料比較，11 個分頁全部用 LazyTabBuilder 延遲
     建立：分頁標籤／順序在建構時就看得到，但每個分頁背後的 StockChart／
     ComparisonWidget／TechnicalAnalysisWidget 直到第一次被切到才真正建立＋
     populate；已建立過的分頁物件永久保留（不重建），只有內容會在 set_data()
@@ -605,10 +617,15 @@ class DetailChartPanel:
         self._price_chart_mode = "trend"  # 歷史股價圖的顯示模式，見 _set_price_chart_mode
         self._price_chart_state = None  # 歷史股價那張 chart 的 state dict，切換模式時用它重畫
         self._chart_states = []  # 對應 _DETAIL_CHART_SPECS，每項 {"chart": StockChart|None}
+        # 盤中資料（見 set_live）：quote＝即時報價、candles＝分時 K 線回應，沒連線時都是 None
+        self._live = {"quote": None, "candles": None, "message": None, "updated": None, "db_last_date": None}
+        self._intraday_state = {"widget": None}
         for tab_label, _group_label, data_key, populate_fn, _series_fn in _DETAIL_CHART_SPECS:
             state = {"chart": None}
             self._chart_states.append(state)
             self._lazy.add_tab(tab_label, self._make_chart_build(state, data_key, populate_fn))
+            if data_key == "price_history":
+                self._lazy.add_tab("分時走勢", self._build_intraday_tab)
         self._technical_state = {"widget": None}
         self._lazy.add_tab("技術分析", self._build_technical_tab)
         self._comparison_state = {"widget": None}
@@ -625,12 +642,42 @@ class DetailChartPanel:
                     container.layout().addWidget(self._build_price_mode_toggle())
                 container.layout().addWidget(chart_page(chart))
                 state["chart"] = chart
-            payload = (self._data or {}).get(data_key)
+            payload = self._merged_data().get(data_key)
             if data_key == "price_history":
                 populate_fn(chart, payload, mode=self._price_chart_mode)
             else:
                 populate_fn(chart, payload)
         return build
+
+    def _merged_data(self):
+        """set_data 的資料，price_history 接上今天的盤中即時列（有的話）。"""
+        data = self._data or {}
+        quote = self._live["quote"]
+        if not data or not quote:
+            return data
+        merged = merge_live_price_history(data.get("price_history"), quote, self._live["db_last_date"])
+        if merged and merged[-1].get("live"):
+            merged[-1] = {**merged[-1], "live_time": format_time(quote.get("time"))}
+        return {**data, "price_history": merged}
+
+    def _build_intraday_tab(self, container):
+        widget = self._intraday_state["widget"]
+        if widget is None:
+            widget = IntradayChartWidget()
+            container.layout().addWidget(widget)
+            self._intraday_state["widget"] = widget
+        live = self._live
+        widget.set_data(live["candles"], live["message"], live["updated"])
+
+    def set_live(self, quote, candles, message=None, updated=None, db_last_date=None):
+        """StockDetailDialog 每 30 秒拿到盤中資料後呼叫：quote／candles 是盤中選股程式的回應
+        （沒連線時 None，message 是原因）。日線類分頁（歷史股價、技術分析、資料比較）會接上
+        今天的即時列；分時走勢分頁顯示 candles。跟 set_data 一樣只立刻重畫目前分頁。"""
+        self._live = {"quote": quote, "candles": candles, "message": message, "updated": updated,
+                      "db_last_date": db_last_date}
+        self._technical_cache = None
+        self._lazy.reset()
+        self._lazy.activate_current()
 
     def _build_price_mode_toggle(self):
         """「歷史股價」分頁專用：K線／趨勢線切換（其餘 7 張明細圖是淨買賣超／
@@ -659,7 +706,7 @@ class DetailChartPanel:
             return
         self._price_chart_mode = mode
         chart = self._price_chart_state["chart"]
-        payload = (self._data or {}).get("price_history")
+        payload = self._merged_data().get("price_history")
         _populate_price_chart(chart, payload, mode=mode)
 
     def _technical_data(self):
@@ -667,7 +714,7 @@ class DetailChartPanel:
             return None
         if self._technical_cache is not None and self._technical_cache[0] is self._data:
             return self._technical_cache[1]
-        rows = self._data.get("price_history") or []
+        rows = self._merged_data().get("price_history") or []
         technical_data = calculate_indicators([
             dict(date=r["date"], open=r.get("open"), max=r.get("high"), min=r.get("low"),
                  close=r.get("close"), Trading_Volume=r.get("volume"),
@@ -691,7 +738,7 @@ class DetailChartPanel:
             widget = ComparisonWidget()
             container.layout().addWidget(widget)
             self._comparison_state["widget"] = widget
-        data = self._data or {}
+        data = self._merged_data()
         sources = [
             (group_label, series_fn(data.get(data_key)))
             for _tab_label, group_label, data_key, _populate_fn, series_fn in _DETAIL_CHART_SPECS

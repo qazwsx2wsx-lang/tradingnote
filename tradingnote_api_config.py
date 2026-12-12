@@ -11,6 +11,8 @@ FinMind API Token（目前唯一需要金鑰／額度的資料來源）不在這
 輸入框，只能手動編輯該檔（見 STATUS.md「已知缺口」）。
 """
 
+import os as _os
+
 # ---- TWSE（證券交易所）官方 OpenAPI／網頁端點，免金鑰 ----
 
 # 全市場上市股票當日收盤價
@@ -68,6 +70,12 @@ TAIFEX_LARGE_TRADERS_FUTURES_URL = (
 TAIFEX_LARGE_TRADERS_HISTORY_URL = "https://www.taifex.com.tw/cht/3/largeTraderFutDown"
 # 股票期貨契約代碼對照標的股票清單
 TAIFEX_SSF_LIST_URL = "https://openapi.taifex.com.tw/v1/SSFLists"
+
+# ---- 盤中資料（tradingnote_intraday.py） ----
+
+# 本機「盤中選股」程式（../intraday-screener）的網址。它負責登入玉山、抓盤中快照，
+# TradingNote 只向它要單檔即時報價與分時 K 線，自己不登入玉山。可用環境變數覆蓋。
+INTRADAY_SERVER_URL = _os.environ.get("TRADINGNOTE_INTRADAY_URL", "http://127.0.0.1:8010")
 
 # ---- 籌碼資料（tradingnote_chips.py） ----
 

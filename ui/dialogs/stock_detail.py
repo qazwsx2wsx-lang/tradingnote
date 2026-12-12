@@ -12,10 +12,18 @@ from tradingnote_finmind import (
     save_position_detail_cache,
 )
 from tradingnote_history import _change_pct
+from tradingnote_intraday import (
+    db_last_price_date,
+    fetch_intraday_candles,
+    fetch_live_quote,
+    format_time,
+    merge_live_price_history,
+)
 from tradingnote_technical import load_local_technical
 
 from ui import app_paths
 from ui.badges import _chip_momentum_badges, _populate_badge_row, _render_theme_badges, _stock_trend_badges
+from ui.charts.intraday import IntradayChartWidget
 from ui.charts.detail import (
     DetailChartPanel,
     TechnicalAnalysisWidget,
@@ -27,6 +35,8 @@ from ui.format import _format_fetched_at, gain_loss_color
 from ui.theme import COLOR_MUTED
 from ui.widgets import DialogBase, _center_on_screen, _screen_fit_size
 from ui.workers import run_task_in_thread
+
+LIVE_REFRESH_MS = 30_000  # 盤中資料更新間隔（盤中選股程式也是每 30 秒抓一次快照）
 
 
 class StockDetailDialog(DialogBase):
@@ -79,10 +89,19 @@ class StockDetailDialog(DialogBase):
         self.hero_stat.value_label.setAlignment(QtCore.Qt.AlignRight)
         self.hero_stat.change_label.setAlignment(QtCore.Qt.AlignRight)
         self.hero_stat.set_value(price_text, change=change_text, status=status)
-        hero_layout.addWidget(self.hero_stat)
+        price_column = QtWidgets.QVBoxLayout()
+        price_column.addWidget(self.hero_stat)
+        # 盤中資料狀態（「盤中 10:32（玉山即時）」或未連線說明），見 _refresh_live
+        self.live_label = QtWidgets.QLabel("")
+        self.live_label.setProperty("muted", True)
+        self.live_label.setAlignment(QtCore.Qt.AlignRight)
+        price_column.addWidget(self.live_label)
+        hero_layout.addLayout(price_column)
 
         cached = load_position_detail_cache(app_paths.POSITION_DETAIL_CACHE_PATH, ticker) or {}
-        technical = load_local_technical(app_paths.HISTORY_DB_PATH, ticker, cached.get("price_history"))
+        self._cached_price_history = cached.get("price_history")
+        self._db_last_date = db_last_price_date(app_paths.HISTORY_DB_PATH, ticker)
+        technical = load_local_technical(app_paths.HISTORY_DB_PATH, ticker, self._cached_price_history)
 
         trend_row = QtWidgets.QHBoxLayout()
         trend_row.setSpacing(6)
@@ -110,7 +129,11 @@ class StockDetailDialog(DialogBase):
         self._layout.addLayout(self.chip_row)
         self.local_technical_widget = TechnicalAnalysisWidget()
         self.local_technical_widget.set_data(technical)
-        self._layout.addWidget(self.local_technical_widget, 1)
+        self.intraday_widget = IntradayChartWidget()
+        self.main_tabs = QtWidgets.QTabWidget()
+        self.main_tabs.addTab(self.local_technical_widget, "技術分析（日線）")
+        self.main_tabs.addTab(self.intraday_widget, "分時走勢（今天）")
+        self._layout.addWidget(self.main_tabs, 1)
         self.resize(900, 650)
 
         self.full_detail_button = QtWidgets.QPushButton("顯示完整籌碼面資訊")
@@ -131,6 +154,71 @@ class StockDetailDialog(DialogBase):
             )
 
         self._timer = run_task_in_thread(self, fetch_both, self._on_done, self._on_error)
+
+        # 盤中資料：開視窗先抓一次，之後每 30 秒（視窗關掉就停）
+        self._live_busy = False
+        self._last_live = None   # 最近一次 (quote, candles, message, updated)，完整面板展開時補上
+        self._live_timer = QtCore.QTimer(self)
+        self._live_timer.setInterval(LIVE_REFRESH_MS)
+        self._live_timer.timeout.connect(self._refresh_live)
+        self._live_timer.start()
+        self.finished.connect(self._live_timer.stop)
+        self._refresh_live()
+
+    # ---------- 盤中資料 ----------
+
+    def _refresh_live(self):
+        """背景向盤中選股程式要即時報價＋分時 K 線，並用即時價重算日線技術指標。
+        上一次還沒回來就略過這次，避免盤中選股程式沒回應時請求越堆越多。"""
+        if self._live_busy:
+            return
+        self._live_busy = True
+        ticker, history, db_last = self.ticker, self._cached_price_history, self._db_last_date
+
+        def work():
+            quote = fetch_live_quote(ticker)
+            candles = fetch_intraday_candles(ticker) if quote.ok else quote
+            technical = None
+            if quote.ok:
+                merged = merge_live_price_history(history, quote.data, db_last)
+                if merged and merged[-1].get("live"):
+                    technical = load_local_technical(app_paths.HISTORY_DB_PATH, ticker, merged)
+            return quote, candles, technical
+
+        self._live_task = run_task_in_thread(self, work, self._on_live_done, self._on_live_error)
+
+    def _apply_live_to_full_panel(self):
+        if self._full_detail_widgets_built and self._last_live is not None:
+            self.full_detail_panel.set_live(*self._last_live, db_last_date=self._db_last_date)
+
+    def _on_live_done(self, result):
+        self._live_busy = False
+        quote, candles, technical = result
+        if not quote.ok:
+            self.live_label.setText(quote.message)
+            self.intraday_widget.set_data(None, quote.message)
+            self._last_live = (None, None, quote.message, None)
+            self._apply_live_to_full_panel()
+            return
+        q = quote.data
+        updated = format_time(q.get("time"))
+        if q.get("last") is not None:
+            pct = q.get("change_pct")
+            self.hero_stat.set_value(
+                f"{q['last']:,.2f}",
+                change=f"{pct:+.2f}%" if pct is not None else "今日漲跌 —",
+                status=None if pct is None else ("positive" if pct >= 0 else "negative"),
+            )
+        self.live_label.setText(f"{q.get('session') or ''} {q.get('date', '')} {updated}（玉山即時）".strip())
+        if technical is not None:
+            self.local_technical_widget.set_data(technical)
+        self.intraday_widget.set_data(candles.data, candles.message, updated)
+        self._last_live = (q, candles.data, candles.message, updated)
+        self._apply_live_to_full_panel()
+
+    def _on_live_error(self, message):
+        self._live_busy = False
+        self.live_label.setText(f"盤中資料更新失敗：{message}")
 
     def _on_done(self, result):
         valuation, institutional, institutional_history, margin_history = result
@@ -205,7 +293,8 @@ class StockDetailDialog(DialogBase):
         self.full_detail_label.setWordWrap(True)
         # 完整摘要已包含基本估值與法人資訊，展開後收起上方簡版以免重複並節省高度。
         self.status_label.setVisible(False)
-        self.local_technical_widget.setVisible(False)
+        # 完整面板也有「技術分析」「分時走勢」分頁，收起上方的同名分頁以免重複
+        self.main_tabs.setVisible(False)
 
         self.full_detail_panel = DetailChartPanel()
 
@@ -213,6 +302,7 @@ class StockDetailDialog(DialogBase):
         self._layout.insertWidget(insert_at, _detail_summary_scroll(self.full_detail_label))
         self._layout.insertWidget(insert_at + 1, self.full_detail_panel.tabs, 1)
         self._full_detail_widgets_built = True
+        self._apply_live_to_full_panel()
         width, height = _screen_fit_size(self, preferred_width=1100, preferred_height=820, ratio=0.9)
         self.setMinimumSize(min(640, width), min(300, height))
         self.resize(width, height)

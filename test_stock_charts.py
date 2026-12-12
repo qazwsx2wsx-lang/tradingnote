@@ -323,8 +323,10 @@ class DetailChartPanelTests(unittest.TestCase):
     def test_reset_repopulates_existing_widget_instead_of_rebuilding(self):
         panel = detail.DetailChartPanel()
         panel.set_data(self._sample_data(["2026-09-10", "2026-09-11"]))
-        flow_index = 1  # 「三大法人」
-        panel.tabs.setCurrentIndex(flow_index)
+        flow_index = 1  # 「三大法人」在 _DETAIL_CHART_SPECS 的位置
+        # 分頁位置跟 _chart_states 不一定相同（「歷史股價」後面插了「分時走勢」），依標題找分頁
+        flow_tab = next(i for i in range(panel.tabs.count()) if panel.tabs.tabText(i) == "三大法人")
+        panel.tabs.setCurrentIndex(flow_tab)
         self.app.processEvents()
         chart = panel._chart_states[flow_index]["chart"]
         self.assertIsNotNone(chart)
@@ -336,7 +338,7 @@ class DetailChartPanelTests(unittest.TestCase):
         # flow_index 分頁維持舊內容，直到真的被切到才更新——不是立刻全部重建。
         self.assertEqual(chart.dates, ["2026-09-10", "2026-09-11"])
 
-        panel.tabs.setCurrentIndex(flow_index)
+        panel.tabs.setCurrentIndex(flow_tab)
         self.app.processEvents()
         self.assertIs(panel._chart_states[flow_index]["chart"], chart)  # 同一個 widget，沒有重建
         self.assertEqual(chart.dates, ["2026-09-12", "2026-09-13", "2026-09-14"])

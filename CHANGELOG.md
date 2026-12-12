@@ -6,6 +6,52 @@ Append-only 的歷史變更記錄，新的加在最上面（跟以前 HANDOFF.md
 
 ---
 
+## 2026-12-13 個股視窗線圖整合盤中資料（即時 K 棒＋分時走勢）
+
+**動機**：user 說「把 tradingnote 的看線圖 整合盤中資料」。個股視窗（`StockDetailDialog`）的線圖只到昨天收盤，
+盤中看不到今天。用 `AskUserQuestion` 確認兩件事：(1) 呈現方式選「兩者都要」——日線最右邊加今天的即時 K 棒
+（指標一起重算）＋新增分時走勢；(2) 資料來源選「向盤中選股程式拿」——`../intraday-screener`（另一個專案，負責登入
+玉山、每 30 秒抓全市場快照）多開查詢端點，TradingNote 只打本機 HTTP，不登入玉山、不碰密碼，Windows 也不需要
+玉山 SDK（目前只有 macOS arm64 wheel）。
+
+**改法**：
+- 新增 `tradingnote_intraday.py`（不依賴 Qt）：`fetch_live_quote`／`fetch_intraday_candles` 向
+  `INTRADAY_SERVER_URL`（`tradingnote_api_config.py`，預設 `http://127.0.0.1:8010`，環境變數
+  `TRADINGNOTE_INTRADAY_URL` 可覆蓋）要資料，timeout 2 秒；連不上回傳 `LiveResult(None, "盤中資料未連線…")`，
+  伺服器回 4xx/5xx 時帶它自己的說明（例如「回放模式沒有分時資料」），不丟例外。沒用 `tradingnote_http.http_get_json`，
+  因為它把 HTTPError 轉成只有狀態碼的 PriceFetchError，會丟掉伺服器的說明文字。
+  `merge_live_price_history(price_history, quote, db_last_date)`：只有快照日期比既有日線（含資料庫最後一天）都新
+  才接上今天的即時列（帶 `"live": True`），資料庫已有今天（16:30 排程跑完後）就不接、以資料庫為準。
+- 技術指標沒改：把接好的 price_history 傳給既有的 `load_local_technical()`，它本來就會合併傳入列與資料庫列、
+  同日以資料庫為準，所以 KD／MACD／均線自然含今天。
+- 新增 `ui/charts/intraday.py` 的 `IntradayChartWidget`：上價格（含昨收虛線）、下成交量（這分鐘比上一分鐘漲＝紅、
+  跌＝綠，持平灰），X 軸固定 09:00～13:30（x＝開盤後第幾分鐘），點擊價格圖同時顯示價格和量。兩張圖左軸固定同寬、
+  量圖也包一層跟 `chart_page` 同邊距的容器——一開始沒做，截圖發現上下差幾個像素沒對齊，修正後用像素量測確認
+  09:00／13:30 在兩張圖的 x 完全相同。
+- `StockDetailDialog`：原本的 `TechnicalAnalysisWidget` 放進分頁「技術分析（日線）｜分時走勢（今天）」；
+  `QTimer` 每 30 秒（開窗先跑一次）用 `run_task_in_thread` 背景抓 quote＋candles，並在背景重算含今天的技術指標
+  （`load_local_technical` 讀 DB，不在 GUI thread 做）；上一次還沒回來就略過；`finished` 時停計時器。
+  hero 區更新現價／漲跌並加一行「盤中 2026-12-14 10:32（玉山即時）」或未連線說明。完整籌碼面板展開時
+  （包含「盤中資料已抓到之後才展開」）立刻套用最近一次盤中資料。
+- `DetailChartPanel` 新增 `set_live()`；「歷史股價」「技術分析」「資料比較」改吃接上即時列的資料
+  （`_merged_data()`），歷史股價最後一根是盤中棒時標題加「｜含今日盤中 HH:MM」、K 棒上方標「盤中」；
+  「歷史股價」後面新增「分時走勢」分頁（分頁變 11 個）。
+- `test_stock_charts.py` 的 `test_reset_repopulates_existing_widget_instead_of_rebuilding` 原本假設「分頁位置＝
+  `_chart_states` 位置」，插了分時走勢分頁後不再成立，改成依分頁標題找「三大法人」，測試原意（切回來不重建
+  widget）不變。
+
+**驗證**：新增 `test_tradingnote_intraday.py` 10 項（本機假 HTTP 伺服器測成功／伺服器說明／連不上；合併規則；
+含今天的 MA5 數值；分時 widget 的軸、資料、單位換算、點擊查值；DetailChartPanel 的分頁順序、盤中棒、斷線後拿掉
+盤中棒）。全套 228 項，只有既有的 `test_full_window_four_pages_and_revision_refresh` 失敗（同改動前）。
+offscreen 開真的 `StockDetailDialog`（2330，假盤中伺服器，FinMind 查詢與快取寫入都換成假的，不燒額度、不寫檔）
+`grab()` 截圖目視確認：技術分析含 12/14、分時走勢、完整面板 K 線（真的點「K線」按鈕）帶盤中棒、完整面板分時分頁；
+另確認沒開盤中選股程式時顯示未連線、技術分析維持到資料庫最後一天、關窗後計時器停止。
+**未做**：玉山分時 K 線（`intraday/candles`）的實際回傳格式還沒在盤中實測（盤中選股程式那邊依 Fugle 格式寫、
+格式不符會回清楚的錯誤）；還沒在真的盤中、真的開 TradingNote 主程式點過；上方趨勢／動能 badge 仍只用日線算，
+沒有跟著即時價更新。
+
+---
+
 ## 2026-12-10（傍晚）「資料比較」改成任意勾選多條、疊在同一張圖
 
 **動機**：user 說「雙資料比較刪除 變成把所有資料新增或是刪除 在同一個圖表上／考慮排版閱讀
