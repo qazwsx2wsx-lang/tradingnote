@@ -1,14 +1,14 @@
 # tradingnote 現況（STATUS.md）
 
 ## 必讀簡介（2026-12-13）
-- **Claude（2026-12-13，個股視窗線圖整合盤中資料，分支 `remove-positions-tab`，**尚未 commit**）**：
+- **Claude（2026-12-13，個股視窗線圖整合盤中資料，分支 `remove-positions-tab`，已 commit `2181c30`）**：
   user 要「把看線圖整合盤中資料」，選了「即時 K 棒＋分時走勢都要」「資料向盤中選股程式拿」。
   - 盤中資料來源是旁邊另一個專案 `../intraday-screener`（登入玉山、每 30 秒抓全市場快照，提供
     `/api/quote/{代號}`、`/api/candles/{代號}`）。TradingNote 只打本機 HTTP（`tradingnote_intraday.py`，
     網址在 `tradingnote_api_config.INTRADAY_SERVER_URL`），不登入玉山；沒開那支程式時顯示「盤中資料未連線」，其他照常。
   - 個股視窗：「技術分析（日線）｜分時走勢（今天）」分頁、每 30 秒更新、hero 顯示即時價；完整籌碼面板多一個
     「分時走勢」分頁（共 11 頁），歷史股價／技術分析／資料比較都接上今天的「盤中」棒。
-  - 未 commit 的檔案：新增 `tradingnote_intraday.py`、`ui/charts/intraday.py`、`test_tradingnote_intraday.py`；
+  - 這次 commit 的檔案：新增 `tradingnote_intraday.py`、`ui/charts/intraday.py`、`test_tradingnote_intraday.py`；
     修改 `tradingnote_api_config.py`、`ui/charts/detail.py`、`ui/dialogs/stock_detail.py`、`test_stock_charts.py`、
     `README.md`、`CHANGELOG.md`、本檔。
   - 測試 228 項，只有既有的 `test_tradingnote_flow_gui` 那 1 項失敗。**還沒在真的盤中驗證**：玉山分時 K 線的實際
