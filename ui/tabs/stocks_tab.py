@@ -163,6 +163,8 @@ class StocksTabMixin:
             self.stocks_tree.setUpdatesEnabled(True)
 
         self._filter_stocks_tree(self.stock_search_edit.text())
+        if hasattr(self, "biotech_page"):
+            self.biotech_page.set_market(directory, self.snapshot)
 
     def _on_stock_search_text_changed(self, _text):
         """打字時 debounce（150ms）才真的過濾，避免每個按鍵都對約1700個項目

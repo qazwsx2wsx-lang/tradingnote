@@ -21,6 +21,7 @@ from tradingnote_tasks import wait_for_background_tasks
 from ui import app_paths
 from ui.dialogs.progress import RefreshDialog, StartupProgressDialog
 from ui.format import _format_fetched_at, _snapshot_date
+from ui.pages.biotech_page import BiotechPage
 from ui.pages.institutional_flow_page import InstitutionalFlowPage
 from ui.tabs.flow_tab import FlowTabMixin
 from ui.tabs.futures_tab import FuturesTabMixin
@@ -118,6 +119,10 @@ class TradingNoteWindow(
         self.flow_tab = QtWidgets.QWidget()
         self.institutional_flow_tab = InstitutionalFlowPage(app_paths.HISTORY_DB_PATH)
         self.stocks_tab = QtWidgets.QWidget()
+        self.biotech_page = BiotechPage(
+            self._concepts,
+            token_getter=lambda: self.settings.get("finmind_token", ""),
+        )
         self.futures_tab = QtWidgets.QWidget()
         self.settings_tab = QtWidgets.QWidget()
         # 主功能改用左側導覽列，頁面本體放進右側堆疊；各頁內的技術圖表分頁仍維持
@@ -125,6 +130,7 @@ class TradingNoteWindow(
         self._page_specs = (
             (self.flow_tab, "資金流向", "市場族群、排行與法人方向"),
             (self.stocks_tab, "個股查詢", "全市場股票搜尋與基本資料"),
+            (self.biotech_page, "生技醫療", "生技醫療業，以及製藥、醫療器材、食品生技、再生醫療"),
             (self.futures_tab, "期貨行情", "期貨盤後與大額交易人部位"),
             (self.settings_tab, "設定", "資料同步、回補與本機偏好"),
         )
