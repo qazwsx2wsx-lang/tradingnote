@@ -11,7 +11,11 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from tradingnote_api_config import (
-    TPEX_DAILY_QUOTES_URL, TPEX_INDUSTRY_URL, TWSE_INDUSTRY_URL, TWSE_MI_INDEX_URL,
+    ESB_MARKET,
+    TPEX_DAILY_QUOTES_URL,
+    TPEX_INDUSTRY_URL,
+    TWSE_INDUSTRY_URL,
+    TWSE_MI_INDEX_URL,
 )
 from tradingnote_http import PriceFetchError, http_get_json, to_float, to_int
 
@@ -880,7 +884,7 @@ def _load_industry_rows(db_path, max_age_days=INDUSTRY_MAP_MAX_AGE_DAYS):
     if rows:
         oldest = min(row[4] for row in rows)
         if (datetime.now() - datetime.fromisoformat(oldest)).days < max_age_days:
-            return rows
+            return _drop_esb_rows(db_path, rows)
 
     try:
         mapping = refresh_industry_map(db_path)
@@ -893,6 +897,19 @@ def _load_industry_rows(db_path, max_age_days=INDUSTRY_MAP_MAX_AGE_DAYS):
         (ticker, info["name"], info["industry"], info["market"], now)
         for ticker, info in mapping.items()
     ]
+
+
+def _drop_esb_rows(db_path, rows):
+    """興櫃改由自己的頁面負責。名冊裡若還留著先前寫入的 ESB 列，讀取時刪掉。"""
+    if not any(row[3] == ESB_MARKET for row in rows):
+        return rows
+    conn = _connect(db_path)
+    try:
+        conn.execute("DELETE FROM industry_map WHERE market = ?", (ESB_MARKET,))
+        conn.commit()
+    finally:
+        conn.close()
+    return [row for row in rows if row[3] != ESB_MARKET]
 
 
 def get_industry_map(db_path, max_age_days=INDUSTRY_MAP_MAX_AGE_DAYS):

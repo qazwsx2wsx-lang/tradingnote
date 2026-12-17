@@ -44,10 +44,10 @@ class FlowGuiTests(unittest.TestCase):
             window = gui.TradingNoteWindow(self.snapshot, None)
             try:
                 window.show()
-                self.assertEqual(window.page_stack.count(), 4)
+                self.assertEqual(window.page_stack.count(), 5)
                 self.assertIs(window.institutional_flow_tab.parentWidget().parentWidget(),
                               window.flow_section_stack)
-                for index in range(4):
+                for index in range(window.page_stack.count()):
                     window._set_main_page(index)
                     app.processEvents()
                     self.assertEqual(window.page_stack.currentIndex(), index)

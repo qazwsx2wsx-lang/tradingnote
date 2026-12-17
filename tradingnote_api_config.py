@@ -52,6 +52,12 @@ TPEX_INSTI_SUMMARY_URL = "https://www.tpex.org.tw/www/zh-tw/insti/summary"
 TPEX_DAILY_QUOTES_URL = "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes"
 # 產業價值鏈資訊平台首頁，refresh_concepts.py 爬概念股分類用
 TPEX_CHAIN_ROOT_URL = "https://ic.tpex.org.tw/"
+# 興櫃當日行情（最後成交價／均價，沒有開盤價與收盤價；只回最新一期）
+ESB_QUOTES_URL = "https://www.tpex.org.tw/openapi/v1/tpex_esb_latest_statistics"
+# 興櫃公司基本資料（沒有中文產業名，個股清單把它們收成「興櫃」一類）
+ESB_COMPANY_URL = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_R"
+ESB_MARKET = "ESB"
+ESB_CATEGORY = "興櫃"
 
 # ---- FinMind（api.finmindtrade.com），需 token（見上方說明） ----
 

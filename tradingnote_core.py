@@ -7,7 +7,13 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from tradingnote_api_config import TPEX_PERATIO_URL, TPEX_URL, TWSE_URL, TWSE_VALUATION_URL
+from tradingnote_api_config import (
+    ESB_MARKET,
+    TPEX_PERATIO_URL,
+    TPEX_URL,
+    TWSE_URL,
+    TWSE_VALUATION_URL,
+)
 from tradingnote_cache import TTLCache, load_fresh_file_cache, load_stale_file_cache, write_file_cache
 from tradingnote_http import PriceFetchError, http_get_json, to_float, to_int
 
@@ -120,7 +126,6 @@ def fetch_tpex_all():
         )
     return result
 
-
 # ---------- 上櫃股票估值指標（TPEX 官方，取代 FinMind 查詢） ----------
 # tpex_mainboard_peratio_analysis 一次回傳全部上櫃股票的 PER／PBR／殖利率，不像
 # FinMind 得每檔股票各打一次、還要算進 600 次／小時額度，所以整份快取在行程記憶體
@@ -195,9 +200,7 @@ def get_market_snapshot(cache_path, force_refresh=False, on_progress=None):
     if not force_refresh:
         cached = load_fresh_file_cache(cache_path, CACHE_TTL_SECONDS)
         if cached is not None:
-            return {
-                code: PriceInfo(**info) for code, info in cached["prices"].items()
-            }
+            return _prices_without_esb(cached)
 
     total_steps = 2
     try:
@@ -205,6 +208,7 @@ def get_market_snapshot(cache_path, force_refresh=False, on_progress=None):
         # TWSE／TPEX 是兩個獨立、互不相依的報價端點，並行送出可省下一次網路
         # 往返的等待時間（原本是先等 TWSE 回來才打 TPEX）。任一邊拋出的
         # PriceFetchError 會在 .result() 被重新拋出，走到下面既有的快取回退邏輯。
+        # 興櫃不在這份快照裡，由 tradingnote_esb 自己抓。
         with ThreadPoolExecutor(max_workers=2) as executor:
             twse_future = executor.submit(fetch_twse_all)
             tpex_future = executor.submit(fetch_tpex_all)
@@ -215,7 +219,7 @@ def get_market_snapshot(cache_path, force_refresh=False, on_progress=None):
     except PriceFetchError:
         stale = load_stale_file_cache(cache_path)
         if stale is not None:
-            return {code: PriceInfo(**info) for code, info in stale["prices"].items()}
+            return _prices_without_esb(stale)
         raise
 
     snapshot = {**twse, **tpex}
@@ -224,6 +228,15 @@ def get_market_snapshot(cache_path, force_refresh=False, on_progress=None):
     )
     _progress(2, total_steps, "快取寫入完成")
     return snapshot
+
+
+def _prices_without_esb(cached):
+    """舊快取可能還留著先前併進去的興櫃。讀出來時拿掉，避免個股頁再出現這一類。"""
+    return {
+        code: PriceInfo(**info)
+        for code, info in cached["prices"].items()
+        if info.get("market") != ESB_MARKET
+    }
 
 
 def _previous_business_day(d):

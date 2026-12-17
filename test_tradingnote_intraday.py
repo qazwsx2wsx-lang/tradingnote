@@ -7,6 +7,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from PySide6 import QtWidgets
 
@@ -49,6 +50,9 @@ class ClientTests(unittest.TestCase):
         _Handler.routes = {
             "/api/quote/2330": (200, QUOTE),
             "/api/candles/2330": (503, {"message": "回放模式沒有分時資料"}),
+            "/api/health": (200, {"connection": {"level": "stale", "label": "玉山資料未更新",
+                                                  "detail": "快照停在 2026-12-14 10:00:00", "last_ok": "10:05:00",
+                                                  "environment": "SIMULATION"}}),
         }
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
@@ -72,6 +76,62 @@ class ClientTests(unittest.TestCase):
             result = intraday.fetch_live_quote("2330", base_url=url)
         self.assertFalse(result.ok)
         self.assertEqual(result.message, intraday.OFFLINE_MESSAGE)
+
+
+    def test_health_describes_connection(self):
+        level, text, detail = intraday.describe_connection(intraday.fetch_health(base_url=self.url))
+        self.assertEqual((level, text), ("stale", "玉山資料未更新（模擬環境）"))
+        self.assertIn("快照停在", detail)
+        self.assertIn("最後成功抓取 10:05:00", detail)
+
+
+class DescribeConnectionTests(unittest.TestCase):
+    def test_offline_and_errors(self):
+        level, text, detail = intraday.describe_connection(intraday.LiveResult(None, intraday.OFFLINE_MESSAGE))
+        self.assertEqual((level, text), ("offline", "盤中選股程式未啟動"))
+        self.assertIn("登入連線", detail)
+        self.assertNotIn("password", detail)
+        level, text, detail = intraday.describe_connection(intraday.LiveResult(None, "查無 9999"))
+        self.assertEqual((level, text, detail), ("error", "盤中資料錯誤", "查無 9999"))
+
+    def test_ok_and_unknown_level(self):
+        ok = intraday.LiveResult({"connection": {"level": "ok", "label": "玉山已連線", "detail": "即時快照"}})
+        self.assertEqual(intraday.describe_connection(ok), ("ok", "玉山已連線", "即時快照"))
+        weird = intraday.LiveResult({"connection": {"level": "???", "label": "x"}})
+        self.assertEqual(intraday.describe_connection(weird)[0], "error")
+        # 舊版盤中選股程式沒有 connection 欄位
+        self.assertEqual(intraday.describe_connection(intraday.LiveResult({}))[:2], ("error", "狀態不明"))
+
+
+class LoginLaunchTests(unittest.TestCase):
+    def test_plan_builds_terminal_command_without_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "main.py").write_text("print('hi')\n", encoding="utf-8")
+            python = root / ".venv" / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+            plan = intraday.login_launch_plan(root)
+        self.assertTrue(plan.ready)
+        self.assertIn("main.py", plan.command)
+        self.assertIn(str(python), plan.command)
+        self.assertNotIn("password", plan.command.lower())
+
+    def test_plan_reports_missing_screener(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = intraday.login_launch_plan(tmp)
+        self.assertFalse(plan.ready)
+        self.assertIn("找不到盤中選股程式", plan.message)
+
+    def test_terminal_argv_is_macos_only_and_carries_the_command(self):
+        with patch.object(intraday.sys, "platform", "darwin"):
+            argv = intraday.terminal_argv("cd '/tmp/screener' && '/tmp/python' main.py")
+        self.assertEqual(argv[0], "osascript")
+        self.assertIn("cd '/tmp/screener'", argv[-1])
+        self.assertIn("Terminal", argv[-1])
+        with patch.object(intraday.sys, "platform", "win32"):
+            with self.assertRaises(OSError):
+                intraday.terminal_argv("echo hi")
 
 
 class socket_closed_port:
@@ -156,6 +216,36 @@ class WidgetTests(unittest.TestCase):
         self.assertIn("最後更新 10:32", widget.status_label.text())
         chart.select_index(1)
         self.assertIn("09:01", chart.readout.text())
+
+    def test_status_label_colors(self):
+        from ui.components.intraday_status import LEVEL_COLORS, IntradayStatusLabel
+        label = IntradayStatusLabel()
+        label.set_status("ok", "玉山已連線", "即時快照 10:32")
+        self.assertIn(LEVEL_COLORS["ok"], label.text())
+        self.assertIn("盤中資料：玉山已連線", label.text())
+        self.assertEqual(label.toolTip(), "即時快照 10:32")
+        label.set_status("error", "玉山斷線", "")
+        self.assertIn(LEVEL_COLORS["error"], label.text())
+        self.assertEqual(label.toolTip(), "玉山斷線")
+        self.assertNotEqual(LEVEL_COLORS["ok"], LEVEL_COLORS["error"])
+
+    def test_login_button_enables_only_when_offline_and_opens_terminal(self):
+        from ui.intraday_session import IntradaySessionBar
+        bar = IntradaySessionBar(autostart=False)
+        bar.apply_connection("offline", "盤中選股程式未啟動", "按登入連線")
+        self.assertTrue(bar.login_button.isEnabled())
+        bar.apply_connection("ok", "玉山已連線", "即時快照")
+        self.assertFalse(bar.login_button.isHidden())
+        self.assertFalse(bar.login_button.isEnabled())
+        bar.apply_connection("offline", "盤中選股程式未啟動", "按登入連線")
+        plan = intraday.LoginLaunch(True, "", "cd '/tmp/screener' && '/tmp/python' main.py")
+        opened = []
+        with patch("ui.intraday_session.login_launch_plan", return_value=plan), \
+             patch("ui.intraday_session.open_login_terminal", side_effect=opened.append):
+            bar.login_button.click()
+        self.assertEqual(opened, [plan.command])
+        self.assertFalse(bar.login_button.isEnabled())
+        self.assertIn("終端機", bar.status_label.text())
 
     def test_intraday_widget_empty_state(self):
         from ui.charts.intraday import IntradayChartWidget

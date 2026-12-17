@@ -11,6 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from tradingnote_concepts import CLASSIFICATION_INDUSTRY, CLASSIFICATION_LABELS, CLASSIFICATION_VALUE_CHAIN_LEAF
 import tradingnote_chips as chips
 import tradingnote_institutional_history as ih
+import tradingnote_momentum_screen as momentum
 import tradingnote_screener as screener
 from tradingnote_flow import FlowPeriod
 from tradingnote_history import VOLUME_RATIO_TIERS, get_available_dates, get_data_revision, get_industry_map
@@ -154,6 +155,7 @@ class FlowTabMixin:
             ("族群熱度排行", self._build_flow_list_section),
             ("資金流入前 50", self._build_stock_capital_flow_section),
             ("每日選股", self._build_screener_section),
+            ("量價法人", self._build_momentum_section),
             ("個股爆量", self._build_volume_outliers_section),
             ("法人資金流去哪？", self._build_institutional_flow_page_section),
         )
@@ -502,6 +504,7 @@ class FlowTabMixin:
         self.refresh_flow_list(dashboard)
         self.refresh_stock_capital_flow_list(dashboard)
         self._refresh_screener_if_stale()
+        self._refresh_momentum_if_stale()
         self.refresh_volume_outliers_list(dashboard)
 
     def _refresh_flow_picks(self, picks):
@@ -1067,6 +1070,164 @@ class FlowTabMixin:
         if ticker:
             StockDetailDialog(self, ticker, item.text(1), self.settings.get("finmind_token", ""),
                               market=item.data(0, QtCore.Qt.UserRole + 1)).exec()
+
+    # ---------- 量價法人（量增＋站上 10 日線＋三大法人之一連日買超） ----------
+
+    def _build_momentum_section(self, layout):
+        header = QtWidgets.QLabel("量價法人")
+        header.setProperty("header", True)
+        layout.addWidget(header)
+        intro = QtWidgets.QLabel(
+            "三個條件都要通過：今日成交量大於前 5 日均量；收盤高於近 10 日收盤均價；"
+            "外資、投信、自營至少一家淨買超連續至少 2 個交易日。"
+            "沒有法人資料的交易日當成 0，連續天數會中斷。"
+            "門檻在 tradingnote_momentum_screen.py。"
+        )
+        intro.setProperty("muted", True)
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        controls = QtWidgets.QHBoxLayout()
+        controls.addWidget(QtWidgets.QLabel("篩選日期："))
+        self.momentum_date_combo = QtWidgets.QComboBox()
+        self.momentum_date_combo.currentIndexChanged.connect(self._on_momentum_date_changed)
+        controls.addWidget(self.momentum_date_combo)
+        self.momentum_rerun_button = QtWidgets.QPushButton("重新篩選最新一天")
+        self.momentum_rerun_button.clicked.connect(lambda: self._run_momentum())
+        controls.addWidget(self.momentum_rerun_button)
+        self.momentum_strong_box = QtWidgets.QCheckBox(
+            f"只看較明顯（量比 ≥ {momentum.STRONG_VOLUME_RATIO:g}、"
+            f"高於 10 日線 ≥ {momentum.STRONG_MA_DIST_PCT:g}%、"
+            f"連買 ≥ {momentum.STRONG_STREAK} 日）"
+        )
+        self._momentum_result = None
+        self.momentum_strong_box.toggled.connect(lambda _checked: self._show_momentum_result(self._momentum_result))
+        controls.addWidget(self.momentum_strong_box)
+        controls.addStretch(1)
+        layout.addLayout(controls)
+
+        self.momentum_status = QtWidgets.QLabel("尚未篩選")
+        self.momentum_status.setWordWrap(True)
+        layout.addWidget(self.momentum_status)
+        layout.addSpacing(6)
+
+        self.momentum_list = QtWidgets.QTreeWidget()
+        headers = ["代號", "名稱", "產業", "收盤", "漲跌%", "量比", "距10日線%", "連買", "當日買超(張)"]
+        self.momentum_list.setColumnCount(len(headers))
+        self.momentum_list.setHeaderLabels(headers)
+        self.momentum_list.setRootIsDecorated(False)
+        self.momentum_list.setAlternatingRowColors(True)
+        self.momentum_list.setMinimumHeight(240)
+        self.momentum_list.itemDoubleClicked.connect(self._on_screener_double_clicked)
+        layout.addWidget(self.momentum_list)
+        self._momentum_task = None
+        self._momentum_loading = False
+        self._momentum_result = None
+
+    def _refresh_momentum_if_stale(self):
+        self._start_momentum_task(force=False)
+
+    def _fill_momentum_dates(self, stored, run=None):
+        self._momentum_loading = True
+        current = self.momentum_date_combo.currentData()
+        self.momentum_date_combo.clear()
+        for day in stored:
+            self.momentum_date_combo.addItem(day, day)
+        index = self.momentum_date_combo.findData(current)
+        self.momentum_date_combo.setCurrentIndex(max(index, 0))
+        self._momentum_loading = False
+        if stored:
+            if run is None:
+                run = momentum.load_run(
+                    app_paths.HISTORY_DB_PATH, self.momentum_date_combo.currentData())
+            self._show_momentum_result(run)
+        else:
+            self._momentum_result = None
+            self.momentum_list.clear()
+            self.momentum_status.setText("還沒有可篩選的日子（需要完整報價與三大法人資料）")
+
+    def _on_momentum_date_changed(self, _index):
+        day = self.momentum_date_combo.currentData()
+        if day and not self._momentum_loading:
+            self._show_momentum_result(momentum.load_run(app_paths.HISTORY_DB_PATH, day))
+
+    def _run_momentum(self):
+        self._start_momentum_task(force=True)
+
+    def _start_momentum_task(self, force):
+        if self._momentum_task is not None:
+            return
+        db_path = app_paths.HISTORY_DB_PATH
+        current = self.momentum_date_combo.currentData()
+        if force:
+            self.momentum_rerun_button.setEnabled(False)
+            self.momentum_status.setText("篩選中…")
+
+        def work(_cancel, _emit):
+            rescreen = force
+            if not rescreen:
+                dates = screener.screen_dates(db_path)
+                stored = momentum.run_dates(db_path)
+                rescreen = bool(dates) and (not stored or stored[0] < dates[-1])
+            if rescreen:
+                momentum.run_screen(db_path)
+            stored = momentum.run_dates(db_path)
+            selected = current if current in stored else (stored[0] if stored else None)
+            run = momentum.load_run(db_path, selected) if selected else None
+            return stored, run
+
+        def done(result):
+            stored, run = result
+            self._momentum_task = None
+            self.momentum_rerun_button.setEnabled(True)
+            self._fill_momentum_dates(stored, run)
+
+        def failed(message):
+            self._momentum_task = None
+            self.momentum_rerun_button.setEnabled(True)
+            self.momentum_status.setText(f"篩選失敗：{message}")
+
+        if not force and not self.momentum_status.text():
+            self.momentum_status.setText("載入中…")
+        self._momentum_task = run_background_task(self, work, done, failed)
+
+    def _show_momentum_result(self, result):
+        self._momentum_result = result
+        self.momentum_list.clear()
+        if result is None:
+            self.momentum_status.setText("沒有這一天的篩選結果")
+            return
+        counts = result["rule_counts"]
+        rows = result["rows"]
+        if self.momentum_strong_box.isChecked():
+            rows = [row for row in rows if momentum.is_strong(row)]
+        shown = f"顯示較明顯 {len(rows)} 檔。" if self.momentum_strong_box.isChecked() else ""
+        self.momentum_status.setText(
+            f"{result['date']}　母體 {result['universe']} 檔，三條件都過 {result['matched']} 檔。"
+            f"單獨通過：量增 {counts.get('volume', 0)}、"
+            f"站上 10 日線 {counts.get('ma10', 0)}、"
+            f"法人連買 {counts.get('streak', 0)}。{shown}"
+        )
+        for row in rows:
+            def fmt(value, pattern):
+                return pattern.format(value) if value is not None else "—"
+            item = QtWidgets.QTreeWidgetItem([
+                row["ticker"], row["name"] or "-", row["industry"] or "-",
+                fmt(row["close"], "{:.2f}"), fmt(row["change_pct"], "{:+.2f}%"),
+                fmt(row["volume_ratio"], "{:.2f}"), fmt(row["ma_dist_pct"], "{:+.1f}%"),
+                momentum.streak_text(row), momentum.shares_text(row),
+            ])
+            item.setData(0, QtCore.Qt.UserRole, row["ticker"])
+            item.setData(0, QtCore.Qt.UserRole + 1, row.get("market"))
+            for col in range(3, 7):
+                item.setTextAlignment(col, QtCore.Qt.AlignCenter)
+            if row["change_pct"] is not None:
+                item.setForeground(4, QtGui.QColor(gain_loss_color(row["change_pct"])))
+            if row["ma_dist_pct"] is not None:
+                item.setForeground(6, QtGui.QColor(gain_loss_color(row["ma_dist_pct"])))
+            self.momentum_list.addTopLevelItem(item)
+        for col in range(self.momentum_list.columnCount()):
+            self.momentum_list.resizeColumnToContents(col)
 
     # ---------- 個股量比異常清單（今日量 ÷ 近N日均量，逐檔股票各自比較自己的
     # 歷史均量，抓「個股」層級的爆量，不像資金動向清單是整個產業加總後的量比，

@@ -12,6 +12,7 @@ from tradingnote_tasks import run_background_task
 
 from ui import app_paths
 from ui.dialogs.progress import BackfillDialog, TpexBackfillDialog
+from ui.intraday_session import IntradaySessionBar
 from ui.format import _format_history_status, _futures_snapshot_date, _snapshot_date
 from ui.widgets import _set_standard_icon, accent_button
 from ui.workers import run_backfill_in_thread, run_task_in_thread
@@ -175,6 +176,23 @@ class SettingsTabMixin:
         layout = QtWidgets.QVBoxLayout(content)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setAlignment(QtCore.Qt.AlignTop)
+
+        live_header = QtWidgets.QLabel("即時報價")
+        live_header.setProperty("header", True)
+        layout.addWidget(live_header)
+        layout.addSpacing(4)
+        live_hint = QtWidgets.QLabel(
+            "個股視窗的現價和分時走勢由旁邊的盤中選股程式提供。按「登入連線」會打開終端機啟動它；"
+            "Keychain 授權或密碼在終端機裡完成，不會存進 TradingNote。"
+            "左側「即時看盤」是另一個畫面：沿用 esun 專案已經申請好的同一張憑證，不重新申請。"
+        )
+        live_hint.setProperty("muted", True)
+        live_hint.setWordWrap(True)
+        layout.addWidget(live_hint)
+        layout.addSpacing(8)
+        self.intraday_session = IntradaySessionBar()
+        layout.addWidget(self.intraday_session)
+        layout.addSpacing(20)
 
         header = QtWidgets.QLabel("資料庫")
         header.setProperty("header", True)

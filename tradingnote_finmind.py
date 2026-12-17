@@ -161,9 +161,12 @@ def fetch_valuation(ticker, token, lookback_days=10, market=None):
     tpex_mainboard_peratio_analysis，實測跟 FinMind 同一天數值完全一致），
     不吃 FinMind 額度、也不進 _dataset_cache／_call_timestamps；查無資料
     （例如虧損公司算不出本益比）直接回傳 None，不 fallback 回 FinMind。
-    market 是 TWSE 或未提供時，行為跟原本一樣打 FinMind。"""
+    market 是 TWSE 或未提供時，行為跟原本一樣打 FinMind。興櫃沒有這份官方
+    估值，直接回 None，不去打 FinMind。"""
     if market == "TPEX":
         return get_tpex_valuation(ticker)
+    if market == "ESB":
+        return None
 
     rows = _fetch_dataset("TaiwanStockPER", ticker, token, lookback_days)
     if not rows:

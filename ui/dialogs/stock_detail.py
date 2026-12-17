@@ -14,6 +14,7 @@ from tradingnote_finmind import (
 from tradingnote_history import _change_pct
 from tradingnote_intraday import (
     db_last_price_date,
+    describe_connection,
     fetch_intraday_candles,
     fetch_live_quote,
     format_time,
@@ -24,6 +25,7 @@ from tradingnote_technical import load_local_technical
 from ui import app_paths
 from ui.badges import _chip_momentum_badges, _populate_badge_row, _render_theme_badges, _stock_trend_badges
 from ui.charts.intraday import IntradayChartWidget
+from ui.components.intraday_status import IntradayStatusLabel
 from ui.charts.detail import (
     DetailChartPanel,
     TechnicalAnalysisWidget,
@@ -67,7 +69,7 @@ class StockDetailDialog(DialogBase):
         identity_layout = QtWidgets.QVBoxLayout()
         title = QtWidgets.QLabel(f"{name}　{ticker}")
         title.setProperty("header", True)
-        market_label = QtWidgets.QLabel(market or "市場未明")
+        market_label = QtWidgets.QLabel("興櫃" if market == "ESB" else (market or "市場未明"))
         market_label.setProperty("muted", True)
         identity_layout.addWidget(title)
         identity_layout.addWidget(market_label)
@@ -92,7 +94,7 @@ class StockDetailDialog(DialogBase):
         price_column = QtWidgets.QVBoxLayout()
         price_column.addWidget(self.hero_stat)
         # 盤中資料狀態（「盤中 10:32（玉山即時）」或未連線說明），見 _refresh_live
-        self.live_label = QtWidgets.QLabel("")
+        self.live_label = IntradayStatusLabel(prefix="")
         self.live_label.setProperty("muted", True)
         self.live_label.setAlignment(QtCore.Qt.AlignRight)
         price_column.addWidget(self.live_label)
@@ -138,6 +140,9 @@ class StockDetailDialog(DialogBase):
 
         self.full_detail_button = QtWidgets.QPushButton("顯示完整籌碼面資訊")
         self.full_detail_button.clicked.connect(self._on_show_full_detail)
+        if market == "ESB":
+            self.full_detail_button.setEnabled(False)
+            self.full_detail_button.setToolTip("興櫃沒有上市櫃這套籌碼端點")
         self._layout.addWidget(self.full_detail_button)
         self._full_detail_widgets_built = False
 
@@ -146,6 +151,8 @@ class StockDetailDialog(DialogBase):
         self._layout.addWidget(close_btn, alignment=QtCore.Qt.AlignRight)
 
         def fetch_both():
+            if market == "ESB":
+                return (None, None, None, None)
             return (
                 fetch_valuation(ticker, finmind_token, market=market),
                 fetch_institutional_investors(ticker, finmind_token),
@@ -195,7 +202,7 @@ class StockDetailDialog(DialogBase):
         self._live_busy = False
         quote, candles, technical = result
         if not quote.ok:
-            self.live_label.setText(quote.message)
+            self.live_label.set_status(*describe_connection(quote))
             self.intraday_widget.set_data(None, quote.message)
             self._last_live = (None, None, quote.message, None)
             self._apply_live_to_full_panel()
@@ -209,7 +216,8 @@ class StockDetailDialog(DialogBase):
                 change=f"{pct:+.2f}%" if pct is not None else "今日漲跌 —",
                 status=None if pct is None else ("positive" if pct >= 0 else "negative"),
             )
-        self.live_label.setText(f"{q.get('session') or ''} {q.get('date', '')} {updated}（玉山即時）".strip())
+        level, text, detail = describe_connection(quote)
+        self.live_label.set_status(level, f"{text}｜{q.get('session') or ''} {q.get('date', '')} {updated}", detail)
         if technical is not None:
             self.local_technical_widget.set_data(technical)
         self.intraday_widget.set_data(candles.data, candles.message, updated)
@@ -218,17 +226,24 @@ class StockDetailDialog(DialogBase):
 
     def _on_live_error(self, message):
         self._live_busy = False
-        self.live_label.setText(f"盤中資料更新失敗：{message}")
+        self.live_label.set_status("error", "盤中資料更新失敗", message)
 
     def _on_done(self, result):
         valuation, institutional, institutional_history, margin_history = result
         _populate_badge_row(
             self.chip_row,
             _chip_momentum_badges(institutional_history, margin_history),
-            empty_text="籌碼資料不足（可能尚未設定 FinMind token，或該股票暫無資料）。",
+            empty_text=(
+                "興櫃沒有上市櫃籌碼資料。"
+                if self.market == "ESB"
+                else "籌碼資料不足（可能尚未設定 FinMind token，或該股票暫無資料）。"
+            ),
         )
         metrics = []
-        if valuation is None:
+        if self.market == "ESB" and valuation is None:
+            valuation_date = "興櫃沒有上市櫃本益比"
+            metrics.extend((("PER", "—"), ("PBR", "—"), ("殖利率", "—")))
+        elif valuation is None:
             valuation_date = "估值資料不足"
             metrics.extend((("PER", "—"), ("PBR", "—"), ("殖利率", "—")))
         else:
@@ -248,7 +263,9 @@ class StockDetailDialog(DialogBase):
             f"<span style='font-size:18px;font-weight:600'>{value}</span></td>"
             for label, value in metrics
         )
-        if institutional is None:
+        if self.market == "ESB" and institutional is None:
+            institution_html = "興櫃沒有三大法人買賣超端點"
+        elif institutional is None:
             institution_html = "三大法人買賣超：資料不足"
         else:
             items = []

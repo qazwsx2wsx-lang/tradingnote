@@ -10,6 +10,7 @@ import _bootstrap  # noqa: F401
 import tradingnote_chips as chips
 import tradingnote_history as history
 import tradingnote_institutional_history as ih
+import tradingnote_momentum_screen as momentum
 import tradingnote_screener as screener
 from tradingnote_paths import APP_PATHS
 
@@ -44,6 +45,12 @@ def main():
                 print(f"  注意：{warning}")
     except Exception as exc:  # noqa: BLE001
         print(f"每日選股失敗：{exc}")
+    try:
+        picked = momentum.run_screen(APP_PATHS.history_db)
+        if picked:
+            print(f"量價法人 {picked['date']}：母體 {picked['universe']} 檔，入選 {picked['matched']} 檔")
+    except Exception as exc:  # noqa: BLE001
+        print(f"量價法人選股失敗：{exc}")
     return 0
 
 
