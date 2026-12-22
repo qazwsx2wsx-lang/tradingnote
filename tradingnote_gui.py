@@ -25,6 +25,7 @@ from ui.pages.biotech_page import BiotechPage
 from ui.pages.esb_page import EsbPage
 from ui.pages.institutional_flow_page import InstitutionalFlowPage
 from ui.pages.live_board_page import LiveBoardPage
+from ui.pages.tick_monitor_window import TickMonitorWindow
 from ui.tabs.flow_tab import FlowTabMixin
 from ui.tabs.futures_tab import FuturesTabMixin
 from ui.tabs.settings_tab import SettingsTabMixin
@@ -127,6 +128,19 @@ class TradingNoteWindow(
         )
         self.esb_page = EsbPage()
         self.live_board_tab = LiveBoardPage()
+        self.tick_monitor_tab = QtWidgets.QWidget()
+        tick_layout = QtWidgets.QVBoxLayout(self.tick_monitor_tab)
+        tick_layout.setContentsMargins(20, 20, 20, 20)
+        tick_hint = QtWidgets.QLabel("單股逐筆、內外盤和疑似異常在獨立視窗裡看，可以和即時看盤並排。")
+        tick_hint.setWordWrap(True)
+        tick_hint.setProperty("muted", True)
+        self.tick_monitor_button = QtWidgets.QPushButton("開啟單股異常監控視窗")
+        self.tick_monitor_button.clicked.connect(self.open_tick_monitor)
+        tick_layout.addWidget(tick_hint)
+        tick_layout.addWidget(self.tick_monitor_button, 0, QtCore.Qt.AlignLeft)
+        tick_layout.addStretch(1)
+        self.tick_window = None
+        self.live_board_tab.open_monitor.connect(self.open_tick_monitor)
         self.futures_tab = QtWidgets.QWidget()
         self.settings_tab = QtWidgets.QWidget()
         # 主功能改用左側導覽列，頁面本體放進右側堆疊；各頁內的技術圖表分頁仍維持
@@ -136,7 +150,8 @@ class TradingNoteWindow(
             (self.stocks_tab, "個股查詢", "全市場股票搜尋與基本資料"),
             (self.esb_page, "興櫃", "興櫃漲跌與代號、名稱查詢"),
             (self.biotech_page, "生技醫療", "生技醫療業，以及製藥、醫療器材、食品生技、再生醫療"),
-            (self.live_board_tab, "即時看盤", "玉山自選股即時報價，沿用既有憑證"),
+            (self.live_board_tab, "即時看盤", "玉山自選股即時報價"),
+            (self.tick_monitor_tab, "單股監控", "另開視窗看一檔的逐筆與疑似異常"),
             (self.futures_tab, "期貨行情", "期貨盤後與大額交易人部位"),
             (self.settings_tab, "設定", "資料同步、回補與本機偏好"),
         )
@@ -264,6 +279,13 @@ class TradingNoteWindow(
         super().resizeEvent(event)
         self._apply_responsive_density()
 
+    def open_tick_monitor(self):
+        if self.tick_window is None:
+            self.tick_window = TickMonitorWindow(self)
+        self.tick_window.show()
+        self.tick_window.raise_()
+        self.tick_window.activateWindow()
+
     def _set_main_page(self, index):
         """同步左側導覽、右側頁面與頁首說明。"""
         if not 0 <= index < len(self._page_specs):
@@ -272,6 +294,8 @@ class TradingNoteWindow(
         _page, title, description = self._page_specs[index]
         self.page_title.setText(title)
         self.page_subtitle.setText(description)
+        if _page is self.tick_monitor_tab:
+            self.open_tick_monitor()
 
     def _apply_responsive_density(self):
         """依可用視窗切換版面密度；只在跨過門檻時更新，拖曳視窗不會反覆重排。"""

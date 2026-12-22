@@ -6,6 +6,50 @@ Append-only 的歷史變更記錄，新的加在最上面（跟以前 HANDOFF.md
 
 ---
 
+## 2026-12-18 看盤程式新增單一股票即時明細
+
+**動機**：要在看盤畫面集中看一檔的逐筆，並用可調門檻標出疑似拆單、固定間隔、極速同向、試單、冰山與五檔抽單，方便盤中看滑價。
+
+**改法**：改旁邊的 `../esun`。新增 `app/tick_monitor.py`，不連線。`market_feed.py` 只對目前監控的代號加訂 `trades` 和 `books`。畫面在看盤頁下方，暫停只停畫面。缺時間精度或五檔時，對應偵測自動停用並寫在看板上。`size` 用來源原始值。紀錄是可開關的 JSONL。
+
+**驗證**：`.venv/bin/python -m unittest tests.test_tick_monitor tests.test_market_feed_quotes` 12 項通過。`scripts/replay_tick_monitor.py` 9 項通過，涵蓋同量拆單、499 中性提示、固定間隔、極速同向與整秒停用、試單、未知方向、冰山回補、抽單與價差、試撮不進統計。
+
+**未做**：沒有在開盤連線上訂閱一檔真的逐筆；正在跑的看盤行程要重開才會載入後端。
+
+**接到 TradingNote**：`ui/pages/live_board_page.py` 在「即時看盤」加上「自選股／單股明細」。單股明細把內嵌頁開到 `#tick`，看盤頁只顯示逐筆區塊。網址組在 `tradingnote_esun_board.board_view_url`。驗證：`QT_QPA_PLATFORM=offscreen /opt/homebrew/bin/python3.12 -m unittest test_tradingnote_esun_board.py`。
+
+## 2026-12-21 分時走勢累積滿 5 日才丟掉最早一天
+
+**動機**：分時走勢在重選股票或重開畫面時只剩當下這一點，隔日也不留前幾天。
+
+**改法**：圖改讀自選股即時價紀錄。`load_recent_points` 只取最近 5 個有檔案的日期。前端選股時先載入這段，之後的即時價繼續接上。未滿 5 日不丟資料。
+
+**驗證**：`../esun` 的 `tests/test_quote_journal.py` 裡，6 個日期只回傳後 5 日，同一秒兩筆收成一點。
+
+**未做**：沒有在開盤畫面上看過跨日的線。看盤程式要重開。
+
+## 2026-12-21 單股異常監控改為獨立視窗
+
+**動機**：逐筆監控和自選股擠在同一頁，切換時不好同時看。
+
+**改法**：新增 `ui/pages/tick_monitor_window.py`。左側「單股監控」和即時看盤上的按鈕都會打開這個視窗。視窗內嵌看盤頁 `#tick`。即時看盤頁拿掉「自選股／單股明細」切換。
+
+**驗證**：`QT_QPA_PLATFORM=offscreen /opt/homebrew/bin/python3.12 -m unittest test_tradingnote_esun_board.py`。
+
+**未做**：沒有在桌面上實際並排兩個視窗看盤。
+
+## 2026-12-21 自選股即時價留下紀錄，切換不再清空
+
+**動機**：自選股盤中價格要能事後對。切「自選股／單股明細」或再按一次監控，畫面和明細會被清掉。
+
+**改法**：esun 每收到一筆自選股報價，就背景追加到 `data/watch_quotes/日期/代號.jsonl`，欄位是時間、現價、漲跌、漲跌幅、量、高、低。沒有現價的更新不寫。切換模式改成只改 `#tick`，不重載內嵌頁。同一檔已在監控時不再 `reset`。瀏覽器重連時後端把還留著的明細用 `restore` 交回。
+
+**驗證**：`../esun` 的 `tests/test_quote_journal.py`，以及 TradingNote 的 `test_tradingnote_esun_board.py` 切換測試改為確認只執行 hash 腳本、沒有重設網址。
+
+**未做**：沒有在開盤時看檔案是否持續增加；看盤程式要重開才會載入這次後端。
+
+---
+
 ## 2026-12-16 即時看盤列表股價會跟著盤中更新
 
 **動機**：即時看盤的自選股列表股價停住，右側五檔和成交明細還會動。

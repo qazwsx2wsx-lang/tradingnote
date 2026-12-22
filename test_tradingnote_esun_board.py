@@ -4,6 +4,8 @@ import os
 import tempfile
 import threading
 import unittest
+
+from PySide6 import QtCore
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -72,6 +74,10 @@ class BoardLaunchTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_tape_view_uses_tick_hash(self):
+        self.assertEqual(board.board_view_url("http://127.0.0.1:8000", "tape"), "http://127.0.0.1:8000/#tick")
+        self.assertEqual(board.board_view_url("http://127.0.0.1:8000/", "board"), "http://127.0.0.1:8000/")
+
     def test_probe_offline(self):
         result = board.probe_board("http://127.0.0.1:9")
         self.assertFalse(result.ok)
@@ -96,3 +102,24 @@ class LiveBoardPageTests(unittest.TestCase):
         self.assertEqual(opened, [ready.command])
         self.assertFalse(page.launch_button.isEnabled())
         self.assertIs(plan, board.board_launch_plan)
+
+    def test_monitor_opens_as_its_own_window(self):
+        from PySide6 import QtWidgets
+
+        from ui.pages.live_board_page import LiveBoardPage
+        from ui.pages.tick_monitor_window import TickMonitorWindow
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        page = LiveBoardPage(autostart=False)
+        opened = []
+        page.open_monitor.connect(lambda: opened.append(True))
+        page.monitor_button.click()
+        app.processEvents()
+        self.assertEqual(opened, [True])
+        self.assertEqual(page.mode, "board")
+
+        window = TickMonitorWindow(autostart=False)
+        self.assertEqual(window.windowTitle(), "單股異常監控")
+        self.assertEqual(window.board.mode, "tape")
+        self.assertTrue(window.windowFlags() & QtCore.Qt.Window)
+        window.close()
