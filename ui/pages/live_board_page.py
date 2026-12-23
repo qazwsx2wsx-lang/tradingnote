@@ -3,6 +3,8 @@
 憑證留在 esun/config.simulation.ini 與系統 Keychain。這頁不收集密碼。
 """
 
+from uuid import uuid4
+
 from PySide6 import QtCore, QtWidgets
 
 from tradingnote_esun_board import (
@@ -29,6 +31,8 @@ class LiveBoardPage(QtWidgets.QWidget):
         super().__init__(parent)
         self.board_url = board_url
         self.mode = "tape" if view_mode == "tape" else "board"
+        self.monitor_id = str(uuid4()) if self.mode == "tape" else None
+        self._disposed = False
         self._busy = False
         self._launch_hold = False
         self._view = None
@@ -48,7 +52,7 @@ class LiveBoardPage(QtWidgets.QWidget):
         bar.addWidget(self.launch_button)
         if self.mode == "board":
             self.monitor_button = accent_button("單股異常監控", self.open_monitor.emit)
-            self.monitor_button.setToolTip("另開一個視窗，監控一檔的逐筆與疑似異常")
+            self.monitor_button.setToolTip("每次另開一個視窗，可同時監控不同股票的逐筆與疑似異常")
             bar.addWidget(self.monitor_button)
         bar.addStretch(1)
         layout.addLayout(bar)
@@ -93,7 +97,7 @@ class LiveBoardPage(QtWidgets.QWidget):
         self._show_board(url)
 
     def refresh(self):
-        if self._busy:
+        if self._disposed or self._busy:
             return
         self._busy = True
         self._task = run_task_in_thread(self, lambda: probe_board(self.board_url), self._on_probe, self._on_probe_error)
@@ -124,10 +128,19 @@ class LiveBoardPage(QtWidgets.QWidget):
         from PySide6.QtCore import QUrl
 
         view = QWebEngineView()
-        view.setUrl(QUrl(board_view_url(url, self.mode)))
+        view.setUrl(QUrl(board_view_url(url, self.mode, self.monitor_id)))
         self._stack.addWidget(view)
         self._stack.setCurrentWidget(view)
         self._view = view
+
+    def dispose(self):
+        self._disposed = True
+        self._timer.stop()
+        if getattr(self, "_task", None) is not None:
+            self._task.cancel()
+        if self._view is not None:
+            self._view.stop()
+            self._view.setUrl(QtCore.QUrl("about:blank"))
 
     def _launch(self):
         plan = board_launch_plan()

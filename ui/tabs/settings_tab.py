@@ -182,9 +182,9 @@ class SettingsTabMixin:
         layout.addWidget(live_header)
         layout.addSpacing(4)
         live_hint = QtWidgets.QLabel(
-            "個股視窗的現價和分時走勢由旁邊的盤中選股程式提供。按「登入連線」會打開終端機啟動它；"
+            "個股視窗與即時看盤共用 esun 的玉山報價及分鐘走勢。按「登入連線」會打開終端機啟動它；"
             "Keychain 授權或密碼在終端機裡完成，不會存進 TradingNote。"
-            "左側「即時看盤」是另一個畫面：沿用 esun 專案已經申請好的同一張憑證，不重新申請。"
+            "兩個畫面共用同一個看盤服務與既有憑證。"
         )
         live_hint.setProperty("muted", True)
         live_hint.setWordWrap(True)

@@ -85,6 +85,29 @@
 
 ---
 
+## 盤中行情統一入口（2026-12-22）
+
+個股查詢、即時看盤與單股監控共用旁邊的 `../esun` 看盤服務，預設 localhost:8000。
+`tradingnote_api_config.ESUN_SERVER_URL` 統一設定兩種介面的服務網址；
+`tradingnote_intraday.login_launch_plan` 委派給 `tradingnote_esun_board.board_launch_plan`，
+因此設定頁與看盤頁啟動同一個程式、沿用同一份登入環境。
+
+- 原生個股圖表：`StockDetailDialog` → `tradingnote_intraday.fetch_live_snapshot` → esun `/api/stock/{ticker}`。
+  每 30 秒一次請求同時取得報價、分鐘線與狀態，不在 Qt 介面轉換玉山原始欄位。
+- 內嵌網頁：`LiveBoardPage`／`TickMonitorWindow` → esun 網頁與 `/ws`、原有圖表 API。
+- esun `StockData` 統一個股合約、台北時間與股數單位。自選股優先讀同一份 `MarketFeed.state`；
+  非自選股走短快取 REST，查詢本身不修改自選清單。REST 回應不覆蓋重連時先到的新版串流。
+- esun 的 `app/market_data.py` 集中報價回退、台北時間、交易量換算、分鐘驗證與走勢分組。網頁保留原始量，原生個股 API 回傳股數。交易日與圖表分組分開處理。
+- 網頁選股與重連查詢 `/api/intraday-history/{symbol}?kind=…&refresh=true`，後端補抓後合併 SQLite 與 JSONL，前端接上載入期間及之後收到的即時價。未指定 refresh 時維持本機唯讀。
+- 分鐘線共用 `MinuteHistory` 與 SQLite；資料庫也保留市場／商品類型供快取成交量換算。
+  報價與分鐘線各自報錯，允許只顯示已存分鐘線，並標記真實交易日期。
+- `/api/health` 提供 esun 服務狀態與模擬環境標記。TradingNote 驗證服務識別，避免把舊選股服務當行情來源。
+
+TradingNote 核心歷史分析仍使用原本的官方／FinMind 資料與本機 DB。
+`intraday-screener` 保留為獨立選股工具，不再是個股視窗的資料依賴。
+
+---
+
 ## 資料儲存
 
 ### JSON 檔案（`data/`，git 忽略，路徑定義見 `tradingnote_paths.py`）

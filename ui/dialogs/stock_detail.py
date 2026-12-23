@@ -15,8 +15,7 @@ from tradingnote_history import _change_pct
 from tradingnote_intraday import (
     db_last_price_date,
     describe_connection,
-    fetch_intraday_candles,
-    fetch_live_quote,
+    fetch_live_snapshot,
     format_time,
     merge_live_price_history,
 )
@@ -38,7 +37,7 @@ from ui.theme import COLOR_MUTED
 from ui.widgets import DialogBase, _center_on_screen, _screen_fit_size
 from ui.workers import run_task_in_thread
 
-LIVE_REFRESH_MS = 30_000  # 盤中資料更新間隔（盤中選股程式也是每 30 秒抓一次快照）
+LIVE_REFRESH_MS = 30_000  # 盤中資料更新間隔（與 esun 共用資料，原生圖表每 30 秒重新取得）
 
 
 class StockDetailDialog(DialogBase):
@@ -175,16 +174,15 @@ class StockDetailDialog(DialogBase):
     # ---------- 盤中資料 ----------
 
     def _refresh_live(self):
-        """背景向盤中選股程式要即時報價＋分時 K 線，並用即時價重算日線技術指標。
-        上一次還沒回來就略過這次，避免盤中選股程式沒回應時請求越堆越多。"""
+        """背景向玉山看盤服務要即時報價＋分時 K 線，並用即時價重算日線技術指標。
+        上一次還沒回來就略過這次，避免玉山看盤服務沒回應時請求越堆越多。"""
         if self._live_busy:
             return
         self._live_busy = True
         ticker, history, db_last = self.ticker, self._cached_price_history, self._db_last_date
 
         def work():
-            quote = fetch_live_quote(ticker)
-            candles = fetch_intraday_candles(ticker) if quote.ok else quote
+            quote, candles = fetch_live_snapshot(ticker)
             technical = None
             if quote.ok:
                 merged = merge_live_price_history(history, quote.data, db_last)
@@ -203,8 +201,9 @@ class StockDetailDialog(DialogBase):
         quote, candles, technical = result
         if not quote.ok:
             self.live_label.set_status(*describe_connection(quote))
-            self.intraday_widget.set_data(None, quote.message)
-            self._last_live = (None, None, quote.message, None)
+            message = candles.message or quote.message
+            self.intraday_widget.set_data(candles.data, message)
+            self._last_live = (None, candles.data, message, None)
             self._apply_live_to_full_panel()
             return
         q = quote.data

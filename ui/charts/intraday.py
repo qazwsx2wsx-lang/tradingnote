@@ -1,4 +1,4 @@
-"""「分時走勢」：今天每分鐘的成交價（上）與成交量（下），資料來自盤中選股程式
+"""「分時走勢」：今天每分鐘的成交價（上）與成交量（下），資料來自 esun 看盤服務
 （見 tradingnote_intraday.py）。StockDetailDialog 主畫面與 DetailChartPanel 各用一個實例。
 
 X 軸固定 09:00～13:30（每分鐘一格，x＝開盤後第幾分鐘），還沒交易的時段留白，
@@ -40,7 +40,7 @@ def _set_session_axis(chart):
 
 
 def populate_intraday_charts(price_chart, volume_chart, payload, empty_text):
-    """payload：盤中選股 /api/candles 的回應（{"prev_close", "candles": [...]}）或 None。"""
+    """payload：esun 標準分鐘資料回應（{"prev_close", "candles": [...]}）或 None。"""
     price_chart.clear()
     volume_chart.clear()
     candles = [c for c in (payload or {}).get("candles") or []
@@ -119,7 +119,11 @@ class IntradayChartWidget(QtWidgets.QWidget):
         has_data = populate_intraday_charts(
             self.price_chart, self.volume_chart, payload, message or "今天尚無分時資料")
         if has_data:
-            self.status_label.setText(f"今日分時（每 30 秒更新）｜最後更新 {updated or '—'}")
+            day = payload.get("date") or "今日"
+            if payload.get("cached"):
+                updated = (payload.get("candles") or [{}])[-1].get("time")
+            suffix = f"｜{message}" if message else ""
+            self.status_label.setText(f"{day} 分時（每 30 秒更新）｜最後更新 {updated or '—'}{suffix}")
         else:
             self.status_label.setText(message or "今天尚無分時資料")
         self.status_label.setAlignment(QtCore.Qt.AlignLeft)

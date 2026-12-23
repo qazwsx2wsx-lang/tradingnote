@@ -1,30 +1,20 @@
-"""盤中資料：向本機「盤中選股」程式（../intraday-screener，預設 http://127.0.0.1:8010）要
-單檔即時報價與分時 K 線，給個股視窗的線圖用。
+"""個股盤中資料統一由 esun 看盤服務提供，預設 localhost:8000。
 
-TradingNote 自己不登入玉山、不讀取也不儲存密碼。登入發生在盤中選股程式裡：
-設定頁的「登入連線」只負責打開前景終端機執行那支程式，Keychain 授權和密碼都由使用者
-在終端機處理。那支程式沒開時，這裡的查詢回傳「未連線」，畫面照舊只顯示日線，不報錯。
-
-盤中選股程式回傳的格式（成交量單位已換成「股」，跟 daily_prices 一致）：
-  GET /api/quote/{ticker}   {"date", "time"(HHMMSS), "session", "open", "high", "low", "last",
-                             "prev_close", "change_pct", "volume_shares", ...}
-  GET /api/candles/{ticker} {"date", "prev_close", "candles": [{"time"(HH:MM), "open", "high",
-                             "low", "close", "volume_shares"}]}
+/api/stock/{ticker} 一次回傳標準化報價與分鐘線；成交量使用股，日期保留來源交易日。
+TradingNote 不登入玉山或讀取密碼；設定頁與即時看盤都啟動相同的 esun/main.py。
 """
 
 import json
-import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from tradingnote_api_config import INTRADAY_SERVER_URL
 
 TIMEOUT_SECONDS = 2
-OFFLINE_MESSAGE = "盤中資料未連線（啟動盤中選股程式後自動更新）"
+OFFLINE_MESSAGE = "盤中資料未連線（啟動玉山看盤後自動更新）"
 
 
 @dataclass(frozen=True)
@@ -38,11 +28,14 @@ class LiveResult:
         return self.data is not None
 
 
-def _get(path, base_url=None):
+def _get(path, base_url=None, timeout=TIMEOUT_SECONDS):
     url = f"{(base_url or INTRADAY_SERVER_URL).rstrip('/')}{path}"
     try:
-        with urlopen(url, timeout=TIMEOUT_SECONDS) as resp:
-            return LiveResult(json.loads(resp.read()))
+        with urlopen(url, timeout=timeout) as resp:
+            data = json.loads(resp.read())
+            if not isinstance(data, dict):
+                return LiveResult(None, "盤中資料格式錯誤")
+            return LiveResult(data)
     except HTTPError as exc:   # 伺服器有回應但查不到（回放模式沒有分時、查無代號等），帶它的說明
         try:
             message = json.loads(exc.read()).get("message")
@@ -55,20 +48,41 @@ def _get(path, base_url=None):
         return LiveResult(None, "盤中資料格式錯誤")
 
 
+def fetch_live_snapshot(ticker, base_url=None):
+    """一次向 esun 取報價和分鐘線，各自保留錯誤，允許只顯示已存分鐘資料。"""
+    from urllib.parse import quote
+    result = _get(f"/api/stock/{quote(str(ticker), safe='')}", base_url, timeout=10)
+    if not result.ok:
+        return result, result
+    payload = result.data
+    if payload.get("source") != "esun":
+        error = LiveResult(None, "行情服務不是 esun，請確認服務網址並重啟玉山看盤")
+        return error, error
+    q, candles = payload.get("quote"), payload.get("candles")
+    valid_quote = isinstance(q, dict) and bool(q.get("date"))
+    valid_candles = isinstance(candles, dict) and isinstance(candles.get("candles"), list)
+    return (LiveResult(q if valid_quote else None,
+                       payload.get("quote_message") or (None if valid_quote else "玉山個股報價暫不可用")),
+            LiveResult(candles if valid_candles else None,
+                       payload.get("candles_message") or (None if valid_candles else "玉山分鐘資料暫不可用")))
+
+
 def fetch_live_quote(ticker, base_url=None):
-    return _get(f"/api/quote/{ticker}", base_url)
+    return fetch_live_snapshot(ticker, base_url)[0]
 
 
 def fetch_intraday_candles(ticker, base_url=None):
-    return _get(f"/api/candles/{ticker}", base_url)
+    return fetch_live_snapshot(ticker, base_url)[1]
 
 
 def fetch_health(base_url=None):
-    return _get("/api/health", base_url)
+    result = _get("/api/health", base_url)
+    if result.ok and result.data.get("service") != "esun":
+        return LiveResult(None, "行情服務不是 esun，請確認服務網址並重啟玉山看盤")
+    return result
 
 
-# 連線燈號等級：ok／stale／error／starting／replay 來自盤中選股程式（見它的
-# Scanner.connection_status），offline 是 TradingNote 這邊連不到盤中選股程式
+# 連線燈號來自 esun，offline 表示本機服務尚未啟動。
 CONNECTION_LEVELS = ("ok", "stale", "error", "starting", "replay", "offline")
 
 
@@ -77,8 +91,8 @@ def describe_connection(result):
     (level, 簡短文字, 詳細說明)，給狀態列／個股視窗顯示。"""
     if not result.ok:
         if result.message == OFFLINE_MESSAGE:
-            return ("offline", "盤中選股程式未啟動",
-                    "到「設定」頁按「登入連線」。會打開終端機啟動盤中選股程式；"
+            return ("offline", "玉山看盤程式未啟動",
+                    "到「設定」頁按「登入連線」。會打開終端機啟動玉山看盤程式；"
                     "若跳出 Keychain 視窗請按允許，若終端機詢問密碼請自行輸入。"
                     "TradingNote 不會讀取或儲存密碼。")
         return "error", "盤中資料錯誤", result.message or ""
@@ -101,36 +115,16 @@ class LoginLaunch:
     command: str = ""
 
 
-def screener_root():
-    """盤中選股程式的資料夾，跟 TradingNote 同一層。"""
-    return Path(__file__).resolve().parent.parent / "intraday-screener"
-
-
-def _screener_python(root):
-    for relative in (Path(".venv") / "bin" / "python", Path(".venv") / "Scripts" / "python.exe"):
-        path = root / relative
-        if path.exists():
-            return path
-    return None
-
-
 def login_launch_plan(root=None):
-    """檢查盤中選股程式在不在，組成終端機指令。不啟動任何程式、不讀密碼。"""
-    root = Path(root) if root is not None else screener_root()
-    main = root / "main.py"
-    if not main.is_file():
-        return LoginLaunch(False, f"找不到盤中選股程式：{main}")
-    python = _screener_python(root)
-    if python is None:
-        return LoginLaunch(False, f"找不到盤中選股程式的 Python 環境：{root / '.venv'}\n請先在該資料夾建立 .venv 並安裝套件。")
-    command = f"cd {shlex.quote(str(root))} && {shlex.quote(str(python))} main.py"
-    return LoginLaunch(True, "", command)
+    """設定頁與即時看盤共用相同的 esun 啟動檢查與指令。"""
+    from tradingnote_esun_board import board_launch_plan
+    return board_launch_plan(root)
 
 
 def terminal_argv(command):
     """把登入指令包成「打開前景終端機」的系統呼叫。只有 macOS：Keychain 授權視窗需要前景程式。"""
     if sys.platform != "darwin":
-        raise OSError("登入連線目前只在 macOS 打開終端機。請改在終端機執行盤中選股程式的 main.py。")
+        raise OSError("登入連線目前只在 macOS 打開終端機。請改在終端機執行玉山看盤程式的 main.py。")
     escaped = command.replace("\\", "\\\\").replace('"', '\\"')
     script = (
         f'tell application "Terminal" to do script "{escaped}"\n'
@@ -145,7 +139,11 @@ def open_login_terminal(command, popen=subprocess.Popen):
 
 
 def format_time(hhmmss):
-    text = str(hhmmss or "").zfill(6)
+    if hhmmss is None or hhmmss == "":
+        return "—"
+    text = str(hhmmss).zfill(6)
+    if len(text) != 6 or not text.isdigit() or int(text[:2]) > 23 or int(text[2:4]) > 59:
+        return "—"
     return f"{text[:2]}:{text[2:4]}"
 
 

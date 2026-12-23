@@ -1,6 +1,6 @@
 """設定頁的盤中連線：燈號，以及「登入連線」按鈕。
 
-燈號文字來自 tradingnote_intraday.describe_connection。連不到盤中選股程式時按鈕可按，
+燈號文字來自 tradingnote_intraday.describe_connection。連不到玉山看盤程式時按鈕可按，
 按下後打開終端機讓使用者自己完成玉山登入；這裡不收集密碼。
 """
 
@@ -27,7 +27,7 @@ class IntradaySessionBar(QtWidgets.QWidget):
         self.status_label = IntradayStatusLabel(prefix="即時報價")
         self.login_button = accent_button("登入連線", self._login)
         self.login_button.setToolTip(
-            "打開終端機啟動盤中選股並登入玉山。密碼只在終端機或 Keychain 處理，不會進入 TradingNote。"
+            "打開終端機啟動 esun 看盤並登入玉山。密碼只在終端機或 Keychain 處理，不會進入 TradingNote。"
         )
         layout.addWidget(self.status_label)
         layout.addWidget(self.login_button)
@@ -79,7 +79,7 @@ class IntradaySessionBar(QtWidgets.QWidget):
         self.status_label.set_status(
             "starting",
             "請在終端機完成登入",
-            "終端機已打開。允許 Keychain 或輸入密碼後，盤中選股程式會開始提供即時報價。",
+            "終端機已打開。允許 Keychain 或輸入密碼後，玉山看盤程式會開始提供即時報價。",
         )
         QtCore.QTimer.singleShot(LOGIN_HOLD_MS, self._release_login_hold)
 

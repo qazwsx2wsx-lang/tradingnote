@@ -7,14 +7,13 @@
      回傳 True／False；指標值是 None 的條件一律視為不通過。需要新指標就在 compute_metrics 加欄位。
 所有條件都通過才會入選。
 
-目前條件（2026-10-14 定義；同日移除「融資連續減少」條件，融資指標仍會算並顯示在名單，只是不參與篩選。
-要加回去：把下面 RULES 最前面註解起來的 margin_down 那條取消註解。
-同日 screen_dates() 也不再要求融資融券已存（該資料常比收盤晚公布，若當作門檻會讓選股卡在舊日期不動）；
-重新啟用 margin_down 規則時不需要跟著恢復這個門檻，缺資料的日子一樣會被 compute_metrics 算成 None 而篩不過）：
-  1. 兩週內大戶增加：集保 400 張以上持股占比，最新一週 比 兩週前 增加超過 BIG_HOLDER_MIN_DELTA_PP 個百分點（目前 0.1）
+目前條件（2026-12-23）：
+  1. 5 日線上彎：今日 5 日均線高於昨日
   2. 增量比 > 1：今日成交量 ÷ 前 5 日均量（即量比）> 1
-  3. MFI < 80：14 日資金流量指標（資料庫沒有最高／最低價，典型價用收盤價近似，
-     資金流用成交金額）
+  3. 月線年線多頭排列：20 日均線高於 240 日均線
+  4. 收盤價站上月線：當日收盤價高於 20 日均線
+大戶、融資連減及 MFI 指標仍會計算並顯示，可在 RULES 重新啟用。
+screen_dates() 以完整報價為準，融資融券公布較晚時也能篩選最新交易日。
 
 擁有的表：
   screener_results  每個交易日入選的個股與當時的指標值
@@ -27,7 +26,9 @@ import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
+from math import isclose
 from pathlib import Path
+from statistics import fmean
 from typing import Callable
 
 import tradingnote_chips as chips
@@ -41,6 +42,8 @@ VOLUME_RATIO_DAYS = 5         # 量比的均量天數（前 N 日，不含今日
 VOLUME_RATIO_MIN = 1.0        # 量比要大於這個值
 MFI_PERIOD = 14
 MA5_DAYS = 5                  # 均線天數；今日 MA 高於昨日 MA 即為上彎
+MA_MONTH_DAYS = 20             # 月線交易日數
+MA_YEAR_DAYS = 240             # 年線交易日數
 MFI_MAX = 80.0                # MFI 要小於這個值
 MIN_PRICE_ROWS = 500          # 一個市場當天至少有幾檔報價才算「完整的一天」
 PRICE_SLACK_DAYS = 5          # 多抓幾個交易日，容許個股有幾天沒報價或收盤價空白
@@ -75,6 +78,14 @@ RULES = (
     Rule("volume_ratio", f"增量比 > {VOLUME_RATIO_MIN:g}",
          f"今日成交量 ÷ 前 {VOLUME_RATIO_DAYS} 日均量 > {VOLUME_RATIO_MIN:g}",
          lambda m: _num(m["volume_ratio"]) and m["volume_ratio"] > VOLUME_RATIO_MIN),
+    Rule("ma_month_year_bullish", "月線年線多頭排列",
+         f"月線（{MA_MONTH_DAYS} 日均線）高於年線（{MA_YEAR_DAYS} 日均線）",
+         lambda m: _num(m["ma_month"]) and _num(m["ma_year"]) and m["ma_month"] > m["ma_year"]
+         and not isclose(m["ma_month"], m["ma_year"], rel_tol=1e-12)),
+    Rule("close_above_ma_month", "收盤價站上月線",
+         f"當日收盤價高於月線（{MA_MONTH_DAYS} 日均線）",
+         lambda m: _num(m["close"]) and _num(m["ma_month"]) and m["close"] > m["ma_month"]
+         and not isclose(m["close"], m["ma_month"], rel_tol=1e-12)),
     # 2026-11-11 停用：MFI（只顯示指標，不參與篩選）。要啟用就取消註解：
     # Rule("mfi", f"MFI < {MFI_MAX:g}",
     #      f"{MFI_PERIOD} 日 MFI（收盤價近似）低於 {MFI_MAX:g}，不在超買區",
@@ -202,15 +213,31 @@ def _margin_down_days(balances):
     return days
 
 
+def _filled_prices(by_date, dates):
+    # 沒成交時沿用前一收盤價、資金流為 0；第一個有收盤價之前的日子不補。
+    closes, values = [], []
+    for day in dates:
+        row = by_date.get(day)
+        if row is not None and row[1] is not None:
+            closes.append(row[1])
+            values.append(row[4] or 0.0)
+        elif closes:
+            closes.append(closes[-1])
+            values.append(0.0)
+    return closes, values
+
+
 def compute_metrics(db_path, as_of, directory=None, warnings=None):
     """回傳 {ticker: 指標 dict}，母體＝as_of 當天有報價且在產業對照表內的四碼個股。
-    資料有問題（集保缺週／過舊、MFI 資料不足）時，說明文字會附加到傳入的 warnings 清單。"""
+    資料有問題（集保缺週／過舊、MFI 或年線資料不足）時，說明文字會附加到傳入的 warnings 清單。"""
     # max_age_days 設很大：篩選只讀現有產業對照表，不觸發網路重抓（對照表由其他流程更新）
     directory = directory if directory is not None else history.get_industry_directory(
         db_path, max_age_days=10 ** 6)
-    need_days = max(MFI_PERIOD + 1, VOLUME_RATIO_DAYS + 1, MA5_DAYS + 1)
+    short_days = max(MFI_PERIOD + 1, VOLUME_RATIO_DAYS + 1, MA5_DAYS + 1)
+    need_days = max(short_days, MA_MONTH_DAYS, MA_YEAR_DAYS)
     warnings = [] if warnings is None else warnings
     mfi_missing = 0
+    year_missing = 0
     conn = history._connect(db_path)
     try:
         dates = [r[0] for r in conn.execute(
@@ -218,6 +245,7 @@ def compute_metrics(db_path, as_of, directory=None, warnings=None):
             (as_of, need_days + PRICE_SLACK_DAYS))][::-1]
         if not dates:
             return {}, (None, None)
+        short_dates = dates[-(short_days + PRICE_SLACK_DAYS):]
         series = defaultdict(list)
         for date, ticker, close, change, volume, value in conn.execute(
                 "SELECT date, ticker, close, change_pct, volume, trading_value FROM daily_prices "
@@ -260,25 +288,21 @@ def compute_metrics(db_path, as_of, directory=None, warnings=None):
         rows = series.get(ticker)
         if not (len(ticker) == 4 and ticker.isdigit()) or not rows or rows[-1][0] != as_of:
             continue
-        # 沒成交的日子（沒有報價列，或收盤價空白）以前一個收盤價延續、資金流算 0（平盤，不計入正負），
-        # 這樣冷門股停牌／沒成交也能算；第一個有收盤價之前的日子不補，所以新上市天數不足仍會是 None
         by_date = {r[0]: r for r in rows}
-        closes, values = [], []
-        for d in dates:
-            r = by_date.get(d)
-            if r is not None and r[1] is not None:
-                closes.append(r[1])
-                values.append(r[4] or 0.0)
-            elif closes:
-                closes.append(closes[-1])
-                values.append(0.0)
-        mfi = calculate_mfi(closes, values)
+        closes, _ = _filled_prices(by_date, dates)
+        # 短期指標沿用原本的資料區間，避免較早的成交被拿來補足今日量比等指標。
+        short_closes, short_values = _filled_prices(by_date, short_dates)
+        mfi = calculate_mfi(short_closes, short_values)
         ma5_up = None
-        if len(closes) >= MA5_DAYS + 1:
-            ma5_up = sum(closes[-MA5_DAYS:]) > sum(closes[-MA5_DAYS - 1:-1])
+        if len(short_closes) >= MA5_DAYS + 1:
+            ma5_up = sum(short_closes[-MA5_DAYS:]) > sum(short_closes[-MA5_DAYS - 1:-1])
+        ma_month = fmean(closes[-MA_MONTH_DAYS:]) if len(closes) >= MA_MONTH_DAYS else None
+        ma_year = fmean(closes[-MA_YEAR_DAYS:]) if len(closes) >= MA_YEAR_DAYS else None
+        if ma_year is None:
+            year_missing += 1
         if mfi is None:
             mfi_missing += 1
-        volumes = [r[3] for r in rows]
+        volumes = [r[3] for r in rows if r[0] >= short_dates[0]]
         today = rows[-1]
         prev = [v for v in volumes[:-1][-VOLUME_RATIO_DAYS:] if v is not None]
         volume_ratio = None
@@ -307,9 +331,12 @@ def compute_metrics(db_path, as_of, directory=None, warnings=None):
             "margin_down_days": margin_down, "margin_change_pct": margin_change,
             "volume_ratio": volume_ratio,
             "mfi": mfi, "ma5_up": ma5_up,
+            "ma_month": ma_month, "ma_year": ma_year,
         }
     if mfi_missing:
         warnings.append(f"{mfi_missing} 檔因有效報價不足 {MFI_PERIOD + 1} 筆（多半是新上市）無法計算 MFI")
+    if year_missing:
+        warnings.append(f"{year_missing} 檔因歷史報價不足 {MA_YEAR_DAYS} 個交易日無法計算年線")
     return metrics, (base, latest)
 
 
@@ -365,6 +392,11 @@ def run_dates(db_path):
         return [r[0] for r in conn.execute("SELECT date FROM screener_runs ORDER BY date DESC")]
     finally:
         conn.close()
+
+
+def has_current_rules(result):
+    """已存結果是否涵蓋目前啟用的所有篩選條件。"""
+    return result is not None and set(result["rule_counts"]) == {rule.key for rule in RULES}
 
 
 def load_run(db_path, date):

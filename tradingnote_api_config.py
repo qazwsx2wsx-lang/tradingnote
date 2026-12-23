@@ -79,9 +79,11 @@ TAIFEX_SSF_LIST_URL = "https://openapi.taifex.com.tw/v1/SSFLists"
 
 # ---- 盤中資料（tradingnote_intraday.py） ----
 
-# 本機「盤中選股」程式（../intraday-screener）的網址。它負責登入玉山、抓盤中快照，
-# TradingNote 只向它要單檔即時報價與分時 K 線，自己不登入玉山。可用環境變數覆蓋。
-INTRADAY_SERVER_URL = _os.environ.get("TRADINGNOTE_INTRADAY_URL", "http://127.0.0.1:8010")
+# 個股查詢與內嵌即時看盤共用 esun。舊環境變數保留為網址別名，請指向 esun。
+ESUN_SERVER_URL = _os.environ.get(
+    "TRADINGNOTE_ESUN_URL", _os.environ.get("TRADINGNOTE_INTRADAY_URL", "http://127.0.0.1:8000")
+).rstrip("/")
+INTRADAY_SERVER_URL = ESUN_SERVER_URL
 
 # ---- 籌碼資料（tradingnote_chips.py） ----
 

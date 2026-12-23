@@ -9,10 +9,13 @@ import shlex
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
+from urllib.parse import quote
 
 from tradingnote_intraday import LoginLaunch, TIMEOUT_SECONDS
 
-ESUN_BOARD_URL = "http://127.0.0.1:8000"
+from tradingnote_api_config import ESUN_SERVER_URL
+
+ESUN_BOARD_URL = ESUN_SERVER_URL
 OFFLINE_MESSAGE = "玉山看盤尚未啟動"
 BOARD_MARK = "玉山看盤"
 
@@ -50,11 +53,11 @@ def board_launch_plan(root=None):
     return LoginLaunch(True, "", command)
 
 
-def board_view_url(base_url, mode):
+def board_view_url(base_url, mode, monitor_id=None):
     """看盤頁網址。tape 只顯示單股即時明細，其餘模式是完整看盤。"""
     root = f"{(base_url or ESUN_BOARD_URL).rstrip('/')}/"
     if mode == "tape":
-        return root + "#tick"
+        return root + ("?monitor=" + quote(monitor_id, safe="") if monitor_id else "") + "#tick"
     return root
 
 

@@ -42,9 +42,17 @@
 個股視窗的線圖可以接上今天的盤中資料：日線圖最右邊多一根「盤中」即時 K 棒（技術指標一起用即時價重算），
 另有「分時走勢」分頁（每分鐘成交價＋成交量），每 30 秒更新。
 
-資料來自同一個資料夾旁的**盤中選股程式**（`../intraday-screener`，登入玉山、抓盤中快照）。TradingNote 自己不登入玉山、不讀取密碼，
-只向它要資料（預設 `http://127.0.0.1:8010`，可用環境變數 `TRADINGNOTE_INTRADAY_URL` 改）。
-「設定」頁最上方是連線燈號和「登入連線」。沒開盤中選股程式時按下去會打開終端機啟動那支程式，Keychain 授權或密碼在終端機裡由你自己完成。其他功能不依賴這段連線。
+資料由旁邊的 **esun 玉山看盤服務**（`../esun`）提供，與左側「即時看盤」及「單股監控」共用。
+預設網址為 `http://127.0.0.1:8000`；可用 `TRADINGNOTE_ESUN_URL` 統一指定。
+舊 `TRADINGNOTE_INTRADAY_URL` 保留為別名，若仍設定為 8010，請改指向 esun 或移除舊設定。
+
+「設定」頁的「登入連線」與即時看盤的「啟動看盤」都啟動同一份 `../esun/main.py`，
+沿用原本憑證與 Keychain。TradingNote 不登入玉山、不讀取密碼。
+個股視窗每 30 秒透過 `/api/stock/{ticker}` 一次取得標準化報價與分鐘線；成交量使用股。
+非自選股可直接查詢，不會因此加入看盤自選清單。分鐘線會保存至 esun 的 SQLite。
+服務斷線時可顯示已存分鐘資料，畫面保留真實交易日期；歷史分析仍能獨立使用。
+
+更新後需要重啟 **esun 與 TradingNote**。`intraday-screener` 可繼續獨立做選股，個股查詢已不再連接它。
 
 ---
 
@@ -126,6 +134,7 @@
 - 現在的狀態、注意事項：[`STATUS.md`](STATUS.md)（開始工作前先讀最上面的「必讀簡介」）
 - 每次改動的原因和驗證過程：[`CHANGELOG.md`](CHANGELOG.md)
 - 架構設計決策：[`ARCHITECTURE.md`](ARCHITECTURE.md)
+- [即時行情重構計畫與驗收標準](docs/LIVE_MARKET_REFACTOR.md)
 - 跑測試：
   ```bash
   /opt/homebrew/bin/python3.12 -m unittest discover -p "test_*.py"

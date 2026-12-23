@@ -2,31 +2,16 @@
 
 import os
 import tempfile
-import threading
 import unittest
 
 from PySide6 import QtCore
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import tradingnote_esun_board as board
-
-
-class _QuietHandler(BaseHTTPRequestHandler):
-    body = b""
-
-    def do_GET(self):
-        payload = type(self).body
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def log_message(self, fmt, *args):
-        return
 
 
 class BoardLaunchTests(unittest.TestCase):
@@ -55,24 +40,15 @@ class BoardLaunchTests(unittest.TestCase):
         self.assertIn("憑證", plan.message)
 
     def test_probe_accepts_esun_page_and_rejects_other_servers(self):
-        class Handler(_QuietHandler):
-            body = "<title>玉山看盤</title>".encode()
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        url = f"http://127.0.0.1:{server.server_address[1]}"
-        try:
+        url = "http://127.0.0.1:8000"
+        with patch.object(board, "urlopen", return_value=BytesIO("<title>玉山看盤</title>".encode())):
             result = board.probe_board(url)
-            self.assertTrue(result.ok)
-            self.assertEqual(result.data["url"], url + "/")
-            Handler.body = b"other app"
+        self.assertTrue(result.ok)
+        self.assertEqual(result.data["url"], url + "/")
+        with patch.object(board, "urlopen", return_value=BytesIO(b"other app")):
             other = board.probe_board(url)
-            self.assertFalse(other.ok)
-            self.assertIn("不是玉山看盤", other.message)
-        finally:
-            server.shutdown()
-            server.server_close()
+        self.assertFalse(other.ok)
+        self.assertIn("不是玉山看盤", other.message)
 
     def test_tape_view_uses_tick_hash(self):
         self.assertEqual(board.board_view_url("http://127.0.0.1:8000", "tape"), "http://127.0.0.1:8000/#tick")
@@ -123,3 +99,42 @@ class LiveBoardPageTests(unittest.TestCase):
         self.assertEqual(window.board.mode, "tape")
         self.assertTrue(window.windowFlags() & QtCore.Qt.Window)
         window.close()
+
+
+class MultiMonitorWindowTests(unittest.TestCase):
+    def test_multiple_windows_have_distinct_monitor_ids_and_close_independently(self):
+        from PySide6 import QtWidgets
+        from tradingnote_gui import TradingNoteWindow
+        from ui.pages.tick_monitor_window import TickMonitorWindow
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        class Harness(QtWidgets.QMainWindow):
+            open_tick_monitor = TradingNoteWindow.open_tick_monitor
+        owner = Harness()
+        owner.tick_windows = set()
+        with patch("tradingnote_gui.TickMonitorWindow", side_effect=lambda parent: TickMonitorWindow(parent, autostart=False)):
+            owner.open_tick_monitor()
+            owner.open_tick_monitor()
+        self.assertEqual(len(owner.tick_windows), 2)
+        first, second = list(owner.tick_windows)
+        first_id, second_id = first.board.monitor_id, second.board.monitor_id
+        self.assertNotEqual(first_id, second_id)
+        self.assertIn("monitor=" + first_id, board.board_view_url("http://localhost:8000", "tape", first_id))
+        self.assertTrue(first.isVisible())
+        self.assertTrue(second.isVisible())
+        task, view = Mock(), Mock()
+        first.board._task = task
+        first.board._view = view
+        first.board._timer.start()
+        first.close()
+        task.cancel.assert_called_once()
+        view.stop.assert_called_once()
+        self.assertEqual(view.setUrl.call_args.args[0].toString(), "about:blank")
+        self.assertEqual(len(owner.tick_windows), 1)
+        self.assertTrue(second.isVisible())
+        self.assertTrue(first.board._disposed)
+        self.assertFalse(first.board._timer.isActive())
+        second.close()
+        self.assertEqual(len(owner.tick_windows), 0)
+        owner.close()
+        app.processEvents()

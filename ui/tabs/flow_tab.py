@@ -947,7 +947,7 @@ class FlowTabMixin:
         self._screener_loading = False
 
     def _refresh_screener_if_stale(self):
-        """有比已存結果更新的可篩選日（資料剛更新）就在背景重篩；否則只載入已存結果。
+        """最新交易日沒有結果或啟用的規則不同時就在背景重篩；否則只載入已存結果。
         日期掃描（screen_dates 要掃全表）與讀取結果都在背景執行緒，GUI 只負責填畫面。"""
         self._start_screener_task(force=False)
 
@@ -990,8 +990,8 @@ class FlowTabMixin:
             rescreen = force
             if not rescreen:
                 dates = screener.screen_dates(db_path)
-                stored = screener.run_dates(db_path)
-                rescreen = bool(dates) and (not stored or stored[0] < dates[-1])
+                rescreen = bool(dates) and not screener.has_current_rules(
+                    screener.load_run(db_path, dates[-1]))
             if rescreen:
                 screener.run_screen(db_path)
             stored = screener.run_dates(db_path)
@@ -1021,11 +1021,13 @@ class FlowTabMixin:
             return
         counts = result["rule_counts"]
         parts = "、".join(
-            f"{rule.label} {counts.get(rule.key, 0)} 檔" for rule in screener.RULES)
+            f"{rule.label} {counts[rule.key]} 檔" if rule.key in counts else f"{rule.label} 未執行"
+            for rule in screener.RULES)
+        version_note = "" if screener.has_current_rules(result) else "（歷史篩選條件）"
         base, latest = result["holder_dates"]
         holder = f"集保比較 {base} → {latest}" if base else "集保資料不足（請先「補集保大戶歷史…」補最近 3 週）"
         self.screener_status.setText(
-            f"{result['date']}　母體 {result['universe']} 檔，全部通過 {result['matched']} 檔。"
+            f"{result['date']}{version_note}　母體 {result['universe']} 檔，全部通過 {result['matched']} 檔。"
             f"各條件單獨通過：{parts}。{holder}。")
         for row in result["rows"]:
             def fmt(value, pattern):

@@ -131,7 +131,7 @@ class TradingNoteWindow(
         self.tick_monitor_tab = QtWidgets.QWidget()
         tick_layout = QtWidgets.QVBoxLayout(self.tick_monitor_tab)
         tick_layout.setContentsMargins(20, 20, 20, 20)
-        tick_hint = QtWidgets.QLabel("單股逐筆、內外盤和疑似異常在獨立視窗裡看，可以和即時看盤並排。")
+        tick_hint = QtWidgets.QLabel("單股逐筆、內外盤和疑似異常在獨立視窗裡看，可重複開啟，和即時看盤並排監控多檔。")
         tick_hint.setWordWrap(True)
         tick_hint.setProperty("muted", True)
         self.tick_monitor_button = QtWidgets.QPushButton("開啟單股異常監控視窗")
@@ -139,7 +139,7 @@ class TradingNoteWindow(
         tick_layout.addWidget(tick_hint)
         tick_layout.addWidget(self.tick_monitor_button, 0, QtCore.Qt.AlignLeft)
         tick_layout.addStretch(1)
-        self.tick_window = None
+        self.tick_windows = set()
         self.live_board_tab.open_monitor.connect(self.open_tick_monitor)
         self.futures_tab = QtWidgets.QWidget()
         self.settings_tab = QtWidgets.QWidget()
@@ -151,7 +151,7 @@ class TradingNoteWindow(
             (self.esb_page, "興櫃", "興櫃漲跌與代號、名稱查詢"),
             (self.biotech_page, "生技醫療", "生技醫療業，以及製藥、醫療器材、食品生技、再生醫療"),
             (self.live_board_tab, "即時看盤", "玉山自選股即時報價"),
-            (self.tick_monitor_tab, "單股監控", "另開視窗看一檔的逐筆與疑似異常"),
+            (self.tick_monitor_tab, "單股監控", "可開多個視窗，各自監控逐筆與疑似異常"),
             (self.futures_tab, "期貨行情", "期貨盤後與大額交易人部位"),
             (self.settings_tab, "設定", "資料同步、回補與本機偏好"),
         )
@@ -280,11 +280,12 @@ class TradingNoteWindow(
         self._apply_responsive_density()
 
     def open_tick_monitor(self):
-        if self.tick_window is None:
-            self.tick_window = TickMonitorWindow(self)
-        self.tick_window.show()
-        self.tick_window.raise_()
-        self.tick_window.activateWindow()
+        window = TickMonitorWindow(self)
+        self.tick_windows.add(window)
+        window.closed.connect(self.tick_windows.discard)
+        window.show()
+        window.raise_()
+        window.activateWindow()
 
     def _set_main_page(self, index):
         """同步左側導覽、右側頁面與頁首說明。"""

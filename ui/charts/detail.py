@@ -670,7 +670,7 @@ class DetailChartPanel:
         widget.set_data(live["candles"], live["message"], live["updated"])
 
     def set_live(self, quote, candles, message=None, updated=None, db_last_date=None):
-        """StockDetailDialog 每 30 秒拿到盤中資料後呼叫：quote／candles 是盤中選股程式的回應
+        """StockDetailDialog 每 30 秒拿到盤中資料後呼叫：quote／candles 是 esun 的標準化回應
         （沒連線時 None，message 是原因）。日線類分頁（歷史股價、技術分析、資料比較）會接上
         今天的即時列；分時走勢分頁顯示 candles。跟 set_data 一樣只立刻重畫目前分頁。"""
         self._live = {"quote": quote, "candles": candles, "message": message, "updated": updated,

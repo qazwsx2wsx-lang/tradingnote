@@ -3,9 +3,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import json
 import sqlite3
 import tempfile
-import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+from urllib.error import HTTPError, URLError
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,54 +30,53 @@ def _history(dates):
              "change_pct": None, "volume": 1000, "trading_value": None} for i, d in enumerate(dates)]
 
 
-class _Handler(BaseHTTPRequestHandler):
-    routes = {}
-
-    def do_GET(self):  # noqa: N802
-        status, body = self.routes.get(self.path, (404, {"message": "查無"}))
-        data = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def log_message(self, *_args):
-        pass
-
-
 class ClientTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        _Handler.routes = {
-            "/api/quote/2330": (200, QUOTE),
-            "/api/candles/2330": (503, {"message": "回放模式沒有分時資料"}),
-            "/api/health": (200, {"connection": {"level": "stale", "label": "玉山資料未更新",
+    def setUp(self):
+        self.url = "http://127.0.0.1:8000"
+        self.routes = {
+            "/api/stock/2330": (200, {"source": "esun", "quote": QUOTE, "candles": None,
+                                      "candles_message": "玉山分鐘資料暫不可用"}),
+            "/api/health": (200, {"service": "esun", "connection": {"level": "stale", "label": "玉山資料未更新",
                                                   "detail": "快照停在 2026-12-14 10:00:00", "last_ok": "10:05:00",
                                                   "environment": "SIMULATION"}}),
         }
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        def open_response(url, timeout):
+            status, body = self.routes.get(url.removeprefix(self.url), (404, {"message": "查無"}))
+            stream = BytesIO(json.dumps(body).encode())
+            if status >= 400:
+                raise HTTPError(url, status, "error", None, stream)
+            return stream
+        self.transport = patch.object(intraday, "urlopen", side_effect=open_response)
+        self.opened = self.transport.start()
+        self.addCleanup(self.transport.stop)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-
-    def test_ok_and_server_message(self):
-        quote = intraday.fetch_live_quote("2330", base_url=self.url)
+    def test_one_snapshot_supplies_quote_and_minutes_independently(self):
+        quote, candles = intraday.fetch_live_snapshot("2330", base_url=self.url)
         self.assertTrue(quote.ok)
         self.assertEqual(quote.data["last"], 2020)
-        candles = intraday.fetch_intraday_candles("2330", base_url=self.url)
         self.assertFalse(candles.ok)
-        self.assertEqual(candles.message, "回放模式沒有分時資料")   # 帶伺服器自己的說明
+        self.assertEqual(candles.message, "玉山分鐘資料暫不可用")
+        self.opened.assert_called_once_with(self.url + "/api/stock/2330", timeout=10)
+        self.routes["/api/stock/2330"] = (200, {"source": "esun", "quote": None,
+            "quote_message": "報價暫不可用", "candles": CANDLES, "candles_message": "已存分鐘資料"})
+        quote, candles = intraday.fetch_live_snapshot("2330", base_url=self.url)
+        self.assertFalse(quote.ok)
+        self.assertTrue(candles.ok)
+        self.assertEqual(candles.message, "已存分鐘資料")
+
+    def test_compatibility_helpers_and_http_error(self):
+        self.assertEqual(intraday.fetch_live_quote("2330", self.url).data["last"], 2020)
+        self.assertFalse(intraday.fetch_intraday_candles("2330", self.url).ok)
+        self.routes["/api/stock/2330"] = (503, {"message": "玉山看盤啟動中"})
+        quote, candles = intraday.fetch_live_snapshot("2330", self.url)
+        self.assertEqual(quote.message, "玉山看盤啟動中")
+        self.assertFalse(candles.ok)
 
     def test_offline_returns_message_not_exception(self):
-        with socket_closed_port() as url:
-            result = intraday.fetch_live_quote("2330", base_url=url)
+        self.opened.side_effect = URLError("connection refused")
+        result = intraday.fetch_live_quote("2330", base_url=self.url)
         self.assertFalse(result.ok)
         self.assertEqual(result.message, intraday.OFFLINE_MESSAGE)
-
 
     def test_health_describes_connection(self):
         level, text, detail = intraday.describe_connection(intraday.fetch_health(base_url=self.url))
@@ -84,11 +84,20 @@ class ClientTests(unittest.TestCase):
         self.assertIn("快照停在", detail)
         self.assertIn("最後成功抓取 10:05:00", detail)
 
+    def test_wrong_service_or_malformed_payload_is_not_accepted_as_live_data(self):
+        for body in ({"quote": QUOTE}, [], {"source": "esun", "quote": {}, "candles": {}}):
+            self.routes["/api/stock/2330"] = (200, body)
+            quote, candles = intraday.fetch_live_snapshot("2330", self.url)
+            self.assertFalse(quote.ok)
+            self.assertFalse(candles.ok)
+        self.routes["/api/health"] = (200, {"connection": {"level": "ok"}})
+        self.assertFalse(intraday.fetch_health(self.url).ok)
+
 
 class DescribeConnectionTests(unittest.TestCase):
     def test_offline_and_errors(self):
         level, text, detail = intraday.describe_connection(intraday.LiveResult(None, intraday.OFFLINE_MESSAGE))
-        self.assertEqual((level, text), ("offline", "盤中選股程式未啟動"))
+        self.assertEqual((level, text), ("offline", "玉山看盤程式未啟動"))
         self.assertIn("登入連線", detail)
         self.assertNotIn("password", detail)
         level, text, detail = intraday.describe_connection(intraday.LiveResult(None, "查無 9999"))
@@ -99,7 +108,7 @@ class DescribeConnectionTests(unittest.TestCase):
         self.assertEqual(intraday.describe_connection(ok), ("ok", "玉山已連線", "即時快照"))
         weird = intraday.LiveResult({"connection": {"level": "???", "label": "x"}})
         self.assertEqual(intraday.describe_connection(weird)[0], "error")
-        # 舊版盤中選股程式沒有 connection 欄位
+        # 服務沒有 connection 欄位
         self.assertEqual(intraday.describe_connection(intraday.LiveResult({}))[:2], ("error", "狀態不明"))
 
 
@@ -108,6 +117,7 @@ class LoginLaunchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "main.py").write_text("print('hi')\n", encoding="utf-8")
+            (root / "config.simulation.ini").write_text("[Core]\n", encoding="utf-8")
             python = root / ".venv" / "bin" / "python"
             python.parent.mkdir(parents=True)
             python.write_text("", encoding="utf-8")
@@ -117,36 +127,23 @@ class LoginLaunchTests(unittest.TestCase):
         self.assertIn(str(python), plan.command)
         self.assertNotIn("password", plan.command.lower())
 
-    def test_plan_reports_missing_screener(self):
+    def test_plan_reports_missing_esun(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan = intraday.login_launch_plan(tmp)
         self.assertFalse(plan.ready)
-        self.assertIn("找不到盤中選股程式", plan.message)
+        self.assertIn("找不到玉山看盤程式", plan.message)
 
     def test_terminal_argv_is_macos_only_and_carries_the_command(self):
         with patch.object(intraday.sys, "platform", "darwin"):
-            argv = intraday.terminal_argv("cd '/tmp/screener' && '/tmp/python' main.py")
+            argv = intraday.terminal_argv("cd '/tmp/esun' && '/tmp/python' main.py")
         self.assertEqual(argv[0], "osascript")
-        self.assertIn("cd '/tmp/screener'", argv[-1])
+        self.assertIn("cd '/tmp/esun'", argv[-1])
         self.assertIn("Terminal", argv[-1])
         with patch.object(intraday.sys, "platform", "win32"):
             with self.assertRaises(OSError):
                 intraday.terminal_argv("echo hi")
 
 
-class socket_closed_port:
-    """拿一個確定沒人在聽的本機 port。"""
-
-    def __enter__(self):
-        import socket
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        self.port = s.getsockname()[1]
-        s.close()
-        return f"http://127.0.0.1:{self.port}"
-
-    def __exit__(self, *_args):
-        return False
 
 
 class MergeTests(unittest.TestCase):
@@ -197,6 +194,48 @@ class MergeTests(unittest.TestCase):
             self.assertAlmostEqual(technical["charts"]["ma"]["series"]["MA5"][-1], sum(closes) / 5)
 
 
+class UnifiedDialogTests(unittest.TestCase):
+    def test_refresh_calls_only_one_esun_snapshot(self):
+        from ui.dialogs import stock_detail
+        quote, candles = intraday.LiveResult(QUOTE), intraday.LiveResult(CANDLES)
+        dialog = SimpleNamespace(_live_busy=False, ticker="2330", _cached_price_history=[],
+                                 _db_last_date=QUOTE["date"], _on_live_done=lambda value: None,
+                                 _on_live_error=lambda message: None)
+        received = []
+        def run(parent, work, done, error):
+            received.append(work())
+            return None
+        with patch.object(stock_detail, "fetch_live_snapshot", return_value=(quote, candles)) as fetch, \
+             patch.object(stock_detail, "run_task_in_thread", side_effect=run):
+            stock_detail.StockDetailDialog._refresh_live(dialog)
+        fetch.assert_called_once_with("2330")
+        self.assertIs(received[0][0], quote)
+        self.assertIs(received[0][1], candles)
+
+
+    def test_quote_failure_keeps_saved_candles_visible(self):
+        from ui.dialogs.stock_detail import StockDetailDialog
+        from unittest.mock import Mock
+        dialog = SimpleNamespace(_live_busy=True, live_label=Mock(), intraday_widget=Mock(),
+                                 _apply_live_to_full_panel=Mock())
+        quote = intraday.LiveResult(None, "玉山報價暫不可用")
+        candles = intraday.LiveResult({**CANDLES, "cached": True}, "已存分鐘資料")
+        StockDetailDialog._on_live_done(dialog, (quote, candles, None))
+        dialog.intraday_widget.set_data.assert_called_once_with(candles.data, "已存分鐘資料")
+        self.assertEqual(dialog._last_live, (None, candles.data, "已存分鐘資料", None))
+
+    def test_default_source_and_launch_plan_are_shared_with_board(self):
+        from unittest.mock import Mock
+        import tradingnote_esun_board as board
+        self.assertEqual(intraday.INTRADAY_SERVER_URL, board.ESUN_BOARD_URL)
+        self.assertTrue(str(board.esun_root()).endswith("/esun"))
+        plan = intraday.LoginLaunch(True, "", "shared-command")
+        with patch.object(board, "board_launch_plan", return_value=plan) as launch:
+            self.assertIs(intraday.login_launch_plan(), plan)
+        launch.assert_called_once_with(None)
+        self.assertEqual(intraday.format_time(None), "—")
+
+
 class WidgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -232,13 +271,13 @@ class WidgetTests(unittest.TestCase):
     def test_login_button_enables_only_when_offline_and_opens_terminal(self):
         from ui.intraday_session import IntradaySessionBar
         bar = IntradaySessionBar(autostart=False)
-        bar.apply_connection("offline", "盤中選股程式未啟動", "按登入連線")
+        bar.apply_connection("offline", "玉山看盤程式未啟動", "按登入連線")
         self.assertTrue(bar.login_button.isEnabled())
         bar.apply_connection("ok", "玉山已連線", "即時快照")
         self.assertFalse(bar.login_button.isHidden())
         self.assertFalse(bar.login_button.isEnabled())
-        bar.apply_connection("offline", "盤中選股程式未啟動", "按登入連線")
-        plan = intraday.LoginLaunch(True, "", "cd '/tmp/screener' && '/tmp/python' main.py")
+        bar.apply_connection("offline", "玉山看盤程式未啟動", "按登入連線")
+        plan = intraday.LoginLaunch(True, "", "cd '/tmp/esun' && '/tmp/python' main.py")
         opened = []
         with patch("ui.intraday_session.login_launch_plan", return_value=plan), \
              patch("ui.intraday_session.open_login_terminal", side_effect=opened.append):
@@ -246,6 +285,15 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(opened, [plan.command])
         self.assertFalse(bar.login_button.isEnabled())
         self.assertIn("終端機", bar.status_label.text())
+
+    def test_cached_chart_labels_its_actual_date_and_last_minute(self):
+        from ui.charts.intraday import IntradayChartWidget
+        widget = IntradayChartWidget()
+        widget.set_data({**CANDLES, "cached": True}, "已保存資料", updated="13:30")
+        self.assertIn("2026-12-14", widget.status_label.text())
+        self.assertIn("10:32", widget.status_label.text())
+        self.assertIn("已保存資料", widget.status_label.text())
+        self.assertNotIn("13:30", widget.status_label.text())
 
     def test_intraday_widget_empty_state(self):
         from ui.charts.intraday import IntradayChartWidget
